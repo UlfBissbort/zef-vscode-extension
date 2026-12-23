@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-6ac7039e5e8b41c2f94d')"
-tag_ = []
-dispatched_on = "ET.Surface3dPlot"
-created = "Time('2026-08-15 19:20:00 +0800')"
-[ns]
-"ET.Surface3dPlot" = "ET('537572666163653364506c6f74')"
+ET.SvelteComponent('🍃-6ac7039e5e8b41c2f94d',
+  tag_=[],
+  dispatched_on='ET.Surface3dPlot',
+  created=Time('2026-08-15 19:20:00 +0800'),
+  ns={'ET.Surface3dPlot': "ET('537572666163653364506c6f74')"}
+)
 +++ -->
 
 <script>

@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-9f3d4e8a7c6210b5d943')"
-tag_ = []
-dispatched_on = "Graph"
-created = "Time('2026-08-15 17:10:00 +0800')"
-[ns]
-"Graph" = "ET('4772617068')"
+ET.SvelteComponent('🍃-9f3d4e8a7c6210b5d943',
+  tag_=[],
+  dispatched_on='Graph',
+  created=Time('2026-08-15 17:10:00 +0800'),
+  ns={'Graph': "ET('4772617068')"}
+)
 +++ -->
 
 <script>

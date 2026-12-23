@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-d59e4f8b1a206c73d941')"
-tag_ = []
-dispatched_on = "ET.WorkflowTimeline"
-created = "Time('2026-08-15 13:45:00 +0800')"
-[ns]
-"ET.WorkflowTimeline" = "ET('576f726b666c6f7754696d656c696e65')"
+ET.SvelteComponent('🍃-d59e4f8b1a206c73d941',
+  tag_=[],
+  dispatched_on='ET.WorkflowTimeline',
+  created=Time('2026-08-15 13:45:00 +0800'),
+  ns={'ET.WorkflowTimeline': "ET('576f726b666c6f7754696d656c696e65')"}
+)
 +++ -->
 
 <script>

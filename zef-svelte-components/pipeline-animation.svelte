@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-a61b38d2f94e70c5e813')"
-tag_ = []
-dispatched_on = "ET.PipelineAnimation"
-created = "Time('2026-08-15 16:45:00 +0800')"
-[ns]
-"ET.PipelineAnimation" = "ET('506970656c696e65416e696d6174696f6e')"
+ET.SvelteComponent('🍃-a61b38d2f94e70c5e813',
+  tag_=[],
+  dispatched_on='ET.PipelineAnimation',
+  created=Time('2026-08-15 16:45:00 +0800'),
+  ns={'ET.PipelineAnimation': "ET('506970656c696e65416e696d6174696f6e')"}
+)
 +++ -->
 
 <script>

@@ -1,11 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-03b38e22608c60bc15dc')"
-tag_ = []
-dispatched_on = "ET.ScatterPlot"
-created = "Time('2026-08-15 09:22:40 +0800')"
-[ns]
-"ET.ScatterPlot" = "ET('13a9dc711f')"
-"ET.LinePlot" = "ET('4576647567')"
+ET.SvelteComponent('🍃-03b38e22608c60bc15dc',
+  tag_=[],
+  dispatched_on='ET.ScatterPlot',
+  created=Time('2026-08-15 09:22:40 +0800'),
+  ns={'ET.ScatterPlot': "ET('13a9dc711f')", 'ET.LinePlot': "ET('4576647567')"}
+)
 +++ -->
 
 <script>

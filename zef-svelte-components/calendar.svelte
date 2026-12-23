@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-b9c7263c390c4b6fb6a6')"
-tag_ = []
-dispatched_on = "ET.Calendar"
-created = "Time('2026-08-15 20:15:00 +0800')"
-[ns]
-"ET.Calendar" = "ET('43616c656e646172')"
+ET.SvelteComponent('🍃-b9c7263c390c4b6fb6a6',
+  tag_=[],
+  dispatched_on='ET.Calendar',
+  created=Time('2026-08-15 20:15:00 +0800'),
+  ns={'ET.Calendar': "ET('43616c656e646172')"}
+)
 +++ -->
 
 <script>

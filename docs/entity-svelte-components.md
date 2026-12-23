@@ -14,7 +14,7 @@ ET.MarkdownDocument('🍃-280d24d2bb51b2076303',
 The extension renders trusted, reusable Svelte components from typed Zef entity data.
 
 - Component sources live in `zef-svelte-components/`.
-- Each source has a TOML header declaring the root entity type or types it owns.
+- Each source has a Zen header declaring the root entity type or types it owns.
 - `npm run compile` scans those headers and writes `src/generated/zefSvelteComponentCatalog.ts`.
 - The generated catalogue is static: document data chooses among bundled components but cannot load arbitrary modules.
 - At preview time, a `zef` fence is parsed as JSON first; if it starts with `ET.` and is not JSON, the extension evaluates it with the local CLI through `to_json_like | to_json | collect`.
@@ -24,8 +24,9 @@ A component is a deliberate render boundary. Its nested entity values remain ord
 
 ```svelte
 <!-- +++
-this = "ET.SvelteComponent('🍃-03b38e22608c60bc15dc')"
-dispatched_on = "ET.ScatterPlot"
+ET.SvelteComponent('🍃-03b38e22608c60bc15dc',
+  dispatched_on='ET.ScatterPlot'
+)
 +++ -->
 
 <script>
@@ -83,7 +84,7 @@ All component timing fields use SI seconds and accept integers or floats. For ex
 ### Creating or changing a component
 
 1. Add or modify a `.svelte` file under `zef-svelte-components/`.
-2. Give it a TOML header with `this = "ET.SvelteComponent(...)"` and `dispatched_on`.
+2. Give it a Zen header, `ET.SvelteComponent('🍃-…', dispatched_on='ET.…')`.
 3. Use a unique root type. The catalogue generator rejects duplicate owners.
 4. Run `npm run compile`; this regenerates the catalogue and validates the TypeScript build.
 5. Run `python3 build.py dev` to package and install the local extension, then reload VS Code.

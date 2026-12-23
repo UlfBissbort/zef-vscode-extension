@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-f47a9d0c63be2185a704')"
-tag_ = []
-dispatched_on = "ET.GanttChart"
-created = "Time('2026-08-15 16:10:00 +0800')"
-[ns]
-"ET.GanttChart" = "ET('47616e74744368617274')"
+ET.SvelteComponent('🍃-f47a9d0c63be2185a704',
+  tag_=[],
+  dispatched_on='ET.GanttChart',
+  created=Time('2026-08-15 16:10:00 +0800'),
+  ns={'ET.GanttChart': "ET('47616e74744368617274')"}
+)
 +++ -->
 
 <script>

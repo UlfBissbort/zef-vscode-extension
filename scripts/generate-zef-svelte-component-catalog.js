@@ -7,11 +7,26 @@ ET.JavaScriptFile('🍃-35a7be912268c33f5777',
 
 const fs = require('fs');
 const path = require('path');
-const toml = require('@iarna/toml');
+const Module = require('module');
+const ts = require('typescript');
 
 const extensionRoot = path.resolve(__dirname, '..');
 const componentsDirectory = path.join(extensionRoot, 'zef-svelte-components');
 const outputPath = path.join(extensionRoot, 'src', 'generated', 'zefSvelteComponentCatalog.ts');
+
+// This script runs before tsc, so it transpiles the extension's own header parser in memory.
+function loadFrontmatterParser() {
+    const filePath = path.join(extensionRoot, 'src', 'frontmatterParser.ts');
+    const { outputText } = ts.transpileModule(fs.readFileSync(filePath, 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
+    });
+    const parserModule = new Module(filePath);
+    parserModule.paths = Module._nodeModulePaths(path.dirname(filePath));
+    parserModule._compile(outputText, filePath);
+    return parserModule.exports;
+}
+
+const { parseDocumentFrontmatter } = loadFrontmatterParser();
 
 function findSvelteFiles(directory) {
     if (!fs.existsSync(directory)) return [];
@@ -24,17 +39,15 @@ function findSvelteFiles(directory) {
 
 function parseHeader(source, filePath) {
     const match = source.match(/^\s*<!--\s*\+\+\+\s*\n([\s\S]*?)\n\+\+\+\s*-->/);
-    if (!match) throw new Error(`${filePath}: missing TOML component header`);
+    if (!match) throw new Error(`${filePath}: missing component header`);
 
-    let header;
-    try {
-        header = toml.parse(match[1]);
-    } catch (error) {
-        throw new Error(`${filePath}: invalid TOML component header: ${error.message}`);
+    const { format, fields: header, error } = parseDocumentFrontmatter(`+++\n${match[1]}\n+++\n`);
+    if (error || format !== 'zen') {
+        throw new Error(`${filePath}: invalid Zen component header: ${error || 'expected ET.SvelteComponent(…)'}`);
     }
 
     if (typeof header.this !== 'string' || !header.this.startsWith('ET.SvelteComponent(')) {
-        throw new Error(`${filePath}: header.this must identify an ET.SvelteComponent`);
+        throw new Error(`${filePath}: header must be an ET.SvelteComponent`);
     }
 
     const dispatchedOn = typeof header.dispatched_on === 'string'

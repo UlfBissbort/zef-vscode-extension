@@ -1,10 +1,10 @@
 <!-- +++
-this = "ET.SvelteComponent('🍃-4c18401133a57639bd89')"
-tag_ = []
-dispatched_on = "ET.LinePlot"
-created = "Time('2026-08-15 11:18:00 +0800')"
-[ns]
-"ET.LinePlot" = "ET('4576647567')"
+ET.SvelteComponent('🍃-4c18401133a57639bd89',
+  tag_=[],
+  dispatched_on='ET.LinePlot',
+  created=Time('2026-08-15 11:18:00 +0800'),
+  ns={'ET.LinePlot': "ET('4576647567')"}
+)
 +++ -->
 
 <script>
