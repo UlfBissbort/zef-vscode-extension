@@ -143,9 +143,10 @@ class ZenHeaderParser {
         const character = this.source[this.offset];
         if (character === "'" || character === '"') return this.parseString();
         if (character === '[' || character === '(') return this.parseSequence(character, character === '[' ? ']' : ')');
-        if (character === '{') return this.parseDictionary();
+        if (character === '{') return this.parseSetOrDictionary();
         if (character === '-' || /\d/.test(character || '')) return this.parseNumber();
 
+        const start = this.offset;
         const name = this.parseName();
         if (name === 'True') return true;
         if (name === 'False') return false;
@@ -153,45 +154,76 @@ class ZenHeaderParser {
         this.skipIgnored();
         if (!this.consume('(')) return name;
         const values: unknown[] = [];
-        this.skipIgnored();
-        if (!this.consume(')')) {
-            do {
-                values.push(this.parseValue());
-                this.skipIgnored();
-            } while (this.consume(','));
-            this.expect(')');
+        while (!this.consume(')')) {
+            this.skipFieldName();
+            values.push(this.parseValue());
+            if (!this.consume(',')) {
+                this.expect(')');
+                break;
+            }
         }
         if (name === 'Time' && values.length === 1 && typeof values[0] === 'string') {
             return `Time(${JSON.stringify(values[0])})`;
         }
-        return `${name}(…)`;
+        // Keep nested entities as written, so references retain their UID.
+        return this.source.slice(start, this.offset);
+    }
+
+    /** Skip the `name=` of a keyword argument, if there is one. */
+    private skipFieldName(): void {
+        this.skipIgnored();
+        const match = this.source.slice(this.offset).match(/^[A-Za-z_]\w*\s*=/);
+        if (match) this.offset += match[0].length;
     }
 
     private parseSequence(open: string, close: string): unknown[] {
         this.expect(open);
         const values: unknown[] = [];
-        this.skipIgnored();
-        if (this.consume(close)) return values;
-        do {
+        while (!this.consume(close)) {
             values.push(this.parseValue());
-            this.skipIgnored();
-        } while (this.consume(','));
-        this.expect(close);
+            if (!this.consume(',')) {
+                this.expect(close);
+                break;
+            }
+        }
         return values;
     }
 
-    private parseDictionary(): Record<string, unknown> {
+    /**
+     * `{a, b}` is a set and `{'k': v}` a dictionary; the first `:` decides.
+     * Sets become arrays without duplicates, in source order. `{}` is an empty
+     * dictionary, which a multiary (`name_`) field renders as empty.
+     */
+    private parseSetOrDictionary(): unknown[] | Record<string, unknown> {
         this.expect('{');
+        if (this.consume('}')) return {};
+        const first = this.parseValue();
+        return this.consume(':') ? this.parseDictionaryRest(first) : this.parseSetRest(first);
+    }
+
+    private parseSetRest(first: unknown): unknown[] {
+        const values = new Map<string, unknown>([[JSON.stringify(first), first]]);
+        while (this.consume(',')) {
+            if (this.consume('}')) return [...values.values()];
+            const value = this.parseValue();
+            const key = JSON.stringify(value);
+            if (!values.has(key)) values.set(key, value);
+        }
+        this.expect('}');
+        return [...values.values()];
+    }
+
+    private parseDictionaryRest(firstKey: unknown): Record<string, unknown> {
         const result: Record<string, unknown> = {};
-        this.skipIgnored();
-        if (this.consume('}')) return result;
-        do {
-            const key = this.parseValue();
+        let key = firstKey;
+        while (true) {
             if (typeof key !== 'string') this.fail('Zen dictionary keys must be strings');
+            result[key as string] = this.parseValue();
+            if (!this.consume(',')) break;
+            if (this.consume('}')) return result;
+            key = this.parseValue();
             this.expect(':');
-            result[key] = this.parseValue();
-            this.skipIgnored();
-        } while (this.consume(','));
+        }
         this.expect('}');
         return result;
     }

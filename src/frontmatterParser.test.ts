@@ -199,6 +199,43 @@ ET.MarkdownDocument('🍃-7d2a91c4e8f053b76a1d',
     }
 });
 
+test('parseDocumentFrontmatter: parses Zen sets, lists and nested entities in multiary fields', () => {
+    const a = "ET.MarkdownDocument('🍃-5d2b42fce35930c76138')";
+    const b = "ET.MarkdownDocument('🍃-a1ea9e7f25d7ff17f145')";
+    const result = parseDocumentFrontmatter(`+++
+ET.MarkdownDocument('🍃-2f21215eaade66d0d0f0',
+  based_on_={${a}, ${b}, ${a}},
+  single_={${a}},
+  tag_=['x', 'y', 'x',],
+  trailing_={'x', 'y',},
+  empty_={},
+  options={'k': 1, 'l': {'m', 'n'},},
+  read_next=${a},
+  nested_={ET.Note(label='hi', part_=[1, 2])},
+)
++++
+`);
+    assertEqual(result?.error, undefined);
+    assertEqual(result?.fields.based_on_, [a, b]);
+    assertEqual(result?.fields.single_, [a]);
+    assertEqual(result?.fields.tag_, ['x', 'y', 'x']);
+    assertEqual(result?.fields.trailing_, ['x', 'y']);
+    assertEqual(result?.fields.options, { k: 1, l: ['m', 'n'] });
+    assertEqual(result?.fields.read_next, a);
+    assertEqual(result?.fields.nested_, ["ET.Note(label='hi', part_=[1, 2])"]);
+    const html = renderDocumentFrontmatter(result);
+    if (!html.includes('<span class="frontmatter-chip">ET.MarkdownDocument(&#39;🍃-a1ea9e7f25d7ff17f145&#39;)</span>')) {
+        throw new Error('set members were not rendered as chips');
+    }
+});
+
+test('parseDocumentFrontmatter: rejects mixed Zen sets and dictionaries', () => {
+    for (const value of ["{'a': 1, 'b'}", "{'a', 'b': 1}", "{'a' 'b'}", "{'a'"]) {
+        const result = parseDocumentFrontmatter(`+++\nET.A('🍃-2f21215eaade66d0d0f0', x=${value})\n+++\n`);
+        if (!result?.error) throw new Error(`accepted ${value}`);
+    }
+});
+
 test('parseDocumentFrontmatter: reports malformed claimed Zen headers as Zen errors', () => {
     const result = parseDocumentFrontmatter(`+++
 ET.MarkdownDocument('not-a-leaf-uid', title='Broken')
