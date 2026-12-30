@@ -1,0 +1,26 @@
+[project]
+name = "figspec"
+version = "0.1.0"
+description = "Figures as plain JSON-compatible data, rendered by pure functions with light and dark themes."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+matplotlib = ["matplotlib>=3.8"]
+
+[dependency-groups]
+# Default for `uv run` / `uv sync`: everything needed for tests.
+dev = ["matplotlib>=3.8"]
+# Re-running the handson-qm notebooks in the gallery needs their science stack.
+gallery = ["numpy>=1.26", "scipy>=1.11", "pillow>=10", "ipython>=8"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[build-system]
+requires = ["uv_build>=0.8,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""

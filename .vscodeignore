@@ -5,6 +5,9 @@ tsconfig.json
 # Webview source (built assets are in assets/excalidraw-editor/)
 webview-excalidraw/
 
+# Standalone figure library development environment and generated gallery
+figspec/
+
 # Development files
 notes/
 docs/
