@@ -145,7 +145,8 @@ graph LR
 | Zef: Run Code Block at Cursor | Shift+Enter | Run block at cursor |
 | Zef: Open Preview | Cmd+Shift+V | Open rendered preview panel |
 | Zef: Select Python Interpreter | — | Choose Python environment |
-| Zef: Restart Kernel | — | Restart the execution kernel |
+| Zef: Interrupt Kernel | Status bar, while a cell runs | Interrupt the running Python cell and cancel waiting cells. Variables are kept. On Windows only a restart can end a cell |
+| Zef: Restart Kernel | — | Restart the execution kernel; variables are lost |
 
 Graph entity navigation reads the last committed `zef graph` snapshot and maps its root UID through `zef graph tracking`. Code entities use the graph's `defines` relationship to find their containing file, then locate their exact `⚓️ ET.Type('🍃-...')` annotation and show five preceding lines above the cursor. It does not sync or modify source files. Run `zef graph! sync` if a file has moved since the last commit. Set `zef.cliPath` if the `zef` executable is not on VS Code's PATH. VS Code's built-in Cmd+P file picker does not accept custom entity-ID providers; use the command palette or assign a shortcut to this command.
 

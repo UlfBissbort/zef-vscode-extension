@@ -31,7 +31,8 @@ zef-vscode-extension/
 │   ├── extension.ts          # Main entry point & command registration
 │   ├── previewPanel.ts       # Webview panel for rendered markdown + results
 │   ├── codeBlockParser.ts    # Parses code blocks from markdown
-│   ├── kernelManager.ts      # Manages Python kernel subprocess
+│   ├── kernelManager.ts      # Owns the Python kernel subprocess
+│   ├── kernelSession.ts      # Pure (state, event) -> (state, effects) for the kernel
 │   ├── configManager.ts      # Settings & Python interpreter selection
 │   ├── pythonDetector.ts     # Discovers available Python interpreters
 │   ├── notebookExport.ts     # Pure functions: .py/.zef.md → Jupyter .ipynb
@@ -91,14 +92,15 @@ Parses markdown to find:
 
 Each block is tracked by `blockId` for associating results with their source code.
 
-### 5. Kernel Manager (`kernelManager.ts`)
+### 5. Kernel (`kernelSession.ts`, `kernelManager.ts`)
 
-Manages a persistent Python subprocess:
+`step(session, event)` in `kernelSession.ts` is pure and decides everything: which cell runs, who gets a result, when a process starts or ends. `KernelManager` owns the persistent Python subprocess and performs those decisions:
 - Starts `kernel/zef_kernel.py` with the selected Python interpreter
-- Sends JSON requests: `{"code": "...", "cell_id": "..."}`
+- Sends JSON requests: `{"cell_id", "code", "display", "variables"}`, one at a time in submission order
 - Receives JSON responses with status, result, stdout, stderr, side_effects, error
 - Maintains namespace across executions (like Jupyter)
-- Provides output channel for debugging
+- Has no time limit; interrupt sends SIGINT to the process group (Windows: restart only)
+- Closes a kernel politely, and starts the next one only when the old one has gone
 
 ### 6. Python Kernel (`kernel/zef_kernel.py`)
 
@@ -187,6 +189,7 @@ x
 | `zef.openPreview` | Open the preview panel |
 | `zef.selectPython` | Choose Python interpreter |
 | `zef.settings` | Open settings panel |
+| `zef.interruptKernel` | Interrupt the running Python cell and cancel waiting cells |
 | `zef.restartKernel` | Restart the Python kernel |
 | `zef.showKernelOutput` | Show kernel debug output |
 

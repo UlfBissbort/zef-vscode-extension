@@ -50,7 +50,7 @@ flowchart LR
     D --> E[ExecutionLog]
 
     subgraph "Python Execution (persistent)"
-        E -->|inject_variables| F[Python Kernel]
+        E -->|variables in the cell request| F[Python Kernel]
         F --> G[User code runs\nwith x available]
     end
 
@@ -77,9 +77,7 @@ sequenceDiagram
     User->>Extension: Run Python block
     Extension->>Log: getLog().mergedNamespace
     Log-->>Extension: {x: 42, name: "Alice"}
-    Extension->>Kernel: inject_variables({x: 42, name: "Alice"})
-    Kernel-->>Extension: {status: "ok", count: 2}
-    Extension->>Kernel: execute("print(x)")
+    Extension->>Kernel: {code: "print(x)", variables: {x: 42, name: "Alice"}}
     Kernel-->>Extension: {result: null, stdout: "42\n"}
 ```
 
@@ -91,8 +89,8 @@ sequenceDiagram
 │                                                                      │
 │  runJsCode() / runTsCode()         runCodeInKernel()                 │
 │    ├─ execute{Js,Ts}()               ├─ getLog().mergedNamespace     │
-│    ├─ pushRecord(capturedVars)        ├─ kernel.injectVariables()    │
-│    └─ send result to webview          ├─ kernel.execute()            │
+│    ├─ pushRecord(capturedVars)        ├─ kernel.execute(variables)   │
+│    └─ send result to webview          │                              │
 │                                       └─ pushRecord()                │
 ├──────────────────────────────────────────────────────────────────────┤
 │                                                                      │
@@ -114,7 +112,7 @@ sequenceDiagram
 │ jsExecutor   │ tsExecutor   │ kernelManager.ts + zef_kernel.py       │
 │ (Bun, JS)    │ (Bun, TS)    │ (Python subprocess)                    │
 │              │              │                                        │
-│ Generates    │ Generates    │ inject_variables command:              │
+│ Generates    │ Generates    │ variables in each cell request:        │
 │ capture code │ capture code │   kernel.namespace.update(variables)   │
 │ inline in    │ inline in    │                                        │
 │ exec script  │ exec script  │ Persistent InteractiveInterpreter      │
@@ -191,7 +189,7 @@ flowchart LR
     S -->|throws / circular| NS
     S -->|> 1MB| NS
     J -->|JSON.parse| C[Clean JSON value]
-    C -->|inject_variables| P[Python kernel]
+    C -->|cell request| P[Python kernel]
     P -->|json.loads implicit| PV[Python native type]
 ```
 
@@ -216,10 +214,7 @@ Variables are **not** injected immediately after TS/JS execution. They're stored
 
 ```typescript
 // In extension.ts → runCodeInKernel()
-const namespace = getLog().mergedNamespace;
-if (Object.keys(namespace).length > 0) {
-    await kernel.injectVariables(namespace, pythonPath);
-}
+await kernel.execute(pythonPath, { code, display, variables: getLog().mergedNamespace });
 ```
 
 > [!tip] Why lazy?
@@ -244,19 +239,19 @@ function recomputeNamespace(records: ExecutionRecord[]): Record<string, JsonValu
 If both a TS block and a later Python block define `x`, the Python block's value wins. The log tracks the full history, so provenance is recoverable.
 
 
-## The `inject_variables` Protocol
+## The Protocol
 
-A simple JSON message over stdin to the Python kernel:
+Variables are a field of the cell request, so they arrive in order with the cell and fail or succeed with it:
 
 ```
-→ stdin:  {"command": "inject_variables", "variables": {"x": 42, "name": "Alice"}}
-← stdout: {"status": "ok", "command": "inject_variables", "count": 2}
+→ stdin:  {"cell_id": "7", "code": "print(x)", "display": {"theme": "dark"}, "variables": {"x": 42, "name": "Alice"}}
+← stdout: {"cell_id": "7", "status": "ok", ...}
 ```
 
 On the Python side, it's a single line:
 
 ```python
-kernel.namespace.update(variables)
+kernel.namespace.update(request['variables'])
 ```
 
 This uses the same `namespace` dict that `InteractiveInterpreter` uses, so injected variables are immediately available in subsequent `exec()` / `eval()` calls.
@@ -319,8 +314,8 @@ This is correct because:
 | `src/executionLog.ts` | Pure data model: `ExecutionRecord`, `ExecutionLog`, singleton state |
 | `src/jsExecutor.ts` | Generates Bun script with embedded capture code (JS) |
 | `src/tsExecutor.ts` | Generates Bun script with embedded capture code (TS) |
-| `src/kernelManager.ts` | Python kernel management, `injectVariables()` method |
-| `kernel/zef_kernel.py` | Python kernel with `inject_variables` command handler |
+| `src/kernelManager.ts` | Owns the Python process; `src/kernelSession.ts` decides what happens |
+| `kernel/zef_kernel.py` | Python kernel; adds the request's variables to its namespace |
 | `src/extension.ts` | Orchestration: captures → log → inject → execute |
 
 
@@ -331,7 +326,7 @@ This is correct because:
 | `test/evalAndCapture.test.ts` | `extractDeclaredVariables` regex, `evalAndCapture` round-trip | 57 |
 | `test/executionLog.test.ts` | Pure `ExecutionLog` functions, merge semantics | 9 |
 | `test/e2e_capture.test.ts` | Full Bun subprocess execution with variable capture | 10 |
-| `test/e2e_inject_python.test.ts` | Full Python kernel injection round-trip | 11 |
+| `test/kernel.test.ts` | Real kernel, including one nested injected value | 1 |
 
 
 ## Limitations & Future Work

@@ -7,12 +7,13 @@ ET.TypeScriptFile('🍃-218929bfbe45e3b5152d',
 
 import * as vscode from 'vscode';
 import { isZefDocument } from './zefUtils';
+import { RUNNABLE, RUNNABLE_FENCE } from './relocateBlock';
 
 export interface CodeBlock {
     range: vscode.Range;
     code: string;
-    language: string;                 // 'python', 'rust', 'javascript', 'js', 'typescript', 'ts', or 'svelte'
-    blockId?: number;
+    language: string;                 // 'python', 'rust', 'javascript', 'typescript', or 'svelte'
+    blockId: number;
     resultRange?: vscode.Range;       // Range of the associated Result block (if exists)
     resultContent?: string;           // Content of the Result block
     sideEffectsRange?: vscode.Range;  // Range of the Side Effects block (if exists)
@@ -29,10 +30,8 @@ export function findCodeBlocks(document: vscode.TextDocument): CodeBlock[] {
     const blocks: CodeBlock[] = [];
     const text = document.getText();
     
-    // Match ```python ... ```, ```rust ... ```, ```javascript ... ```, ```js ... ```, 
-    // ```typescript ... ```, ```ts ... ```, and ```svelte ... ``` blocks
     // Case-insensitive to support Python, PYTHON, Svelte, SVELTE, etc.
-    const regex = /```(python|rust|javascript|js|typescript|ts|svelte)\s*\n([\s\S]*?)```/gi;
+    const regex = new RegExp('```(' + RUNNABLE_FENCE + ')\\s*\\n([\\s\\S]*?)```', 'gi');
     let match;
     let blockId = 0;
     
@@ -40,7 +39,7 @@ export function findCodeBlocks(document: vscode.TextDocument): CodeBlock[] {
         blockId++;
         const startOffset = match.index;
         const endOffset = match.index + match[0].length;
-        const language = match[1].toLowerCase();  // Normalize to lowercase
+        const language = RUNNABLE[match[1].toLowerCase()];
         
         const startPos = document.positionAt(startOffset);
         const endPos = document.positionAt(endOffset);
@@ -153,17 +152,6 @@ export function findCodeBlockAtPosition(
 ): CodeBlock | undefined {
     const blocks = findCodeBlocks(document);
     return blocks.find(block => block.range.contains(position));
-}
-
-/**
- * Find a code block by its blockId
- */
-export function findCodeBlockById(
-    document: vscode.TextDocument,
-    blockId: number
-): CodeBlock | undefined {
-    const blocks = findCodeBlocks(document);
-    return blocks.find(block => block.blockId === blockId);
 }
 
 /**

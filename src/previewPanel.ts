@@ -10,6 +10,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { marked } from 'marked';
 import { CellResult } from './kernelManager';
+import { RUNNABLE, RUNNABLE_FENCE } from './relocateBlock';
 import { isZefDocument, isZefPythonFile, isZefRustFile } from './zefUtils';
 import { stripFrontmatter, getDocumentSettings, updateDocumentSetting, parseDocumentFrontmatter, renderDocumentFrontmatter, ZefSettings } from './frontmatterParser';
 import { ExcalidrawEditorPanel, generateExcalidrawUid } from './excalidrawEditorPanel';
@@ -921,7 +922,7 @@ export async function updatePreview(document: vscode.TextDocument) {
     // Find all executable code blocks and their associated output blocks
     // This includes Python, Rust, JS/TS (with Result/Side Effects) and Svelte (with rendered-html)
     // Case-insensitive to support Python, PYTHON, Svelte, SVELTE, etc.
-    const codeBlockRegex = /```(?:python|rust|javascript|js|typescript|ts|svelte)\s*\n[\s\S]*?```(\s*\n````(?:Result|Output)\s*\n([\s\S]*?)````)?(\s*\n````Side Effects\s*\n([\s\S]*?)````)?(\s*\n````rendered-html\s*\n([\s\S]*?)````)?/gi;
+    const codeBlockRegex = new RegExp('```(?:' + RUNNABLE_FENCE + ')\\s*\\n[\\s\\S]*?```(\\s*\\n````(?:Result|Output)\\s*\\n([\\s\\S]*?)````)?(\\s*\\n````Side Effects\\s*\\n([\\s\\S]*?)````)?(\\s*\\n````rendered-html\\s*\\n([\\s\\S]*?)````)?', 'gi');
     let match;
     while ((match = codeBlockRegex.exec(text)) !== null) {
         codeBlockIndex++;
@@ -1098,22 +1099,8 @@ export function scrollPreviewToLine(line: number) {
     }
 }
 
-export function sendCellResult(blockId: number, result: CellResult, documentUri?: vscode.Uri) {
-    // Send to specific panel if URI provided, otherwise send to active panel
-    let panel: vscode.WebviewPanel | undefined;
-    if (documentUri) {
-        panel = panels.get(documentUri.toString());
-    } else {
-        panel = getPanel();
-    }
-    
-    if (panel) {
-        panel.webview.postMessage({ 
-            type: 'cellResult', 
-            blockId: blockId,
-            result: result
-        });
-    }
+export function sendCellResult(blockId: number, result: CellResult, documentUri: vscode.Uri) {
+    getPanelForUri(documentUri)?.webview.postMessage({ type: 'cellResult', blockId, result });
 }
 
 export interface SvelteErrorDetails {
@@ -1154,7 +1141,7 @@ function contentHash(text: string): string {
     return require('crypto').createHash('sha256').update(text.trim()).digest('hex');
 }
 
-export function sendSvelteResult(blockId: number, result: SvelteResult, documentUri?: vscode.Uri, sourceCode?: string) {
+export function sendSvelteResult(blockId: number, result: SvelteResult, documentUri: vscode.Uri, sourceCode?: string) {
     // Cache successful HTML for full panel viewing
     if (result.success && result.html) {
         svelteHtmlCache.set(svelteBlockKey(documentUri, blockId), result.html);
@@ -1169,14 +1156,7 @@ export function sendSvelteResult(blockId: number, result: SvelteResult, document
         }
     }
 
-    // Send to specific panel if URI provided, otherwise send to active panel
-    let panel: vscode.WebviewPanel | undefined;
-    if (documentUri) {
-        panel = panels.get(documentUri.toString());
-    } else {
-        panel = getPanel();
-    }
-
+    const panel = getPanelForUri(documentUri);
     if (panel) {
         panel.webview.postMessage({
             type: 'svelteResult',
@@ -6166,7 +6146,7 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
                 var possibleSlidesSource = ((pre.querySelector('code') || {}).textContent || '').trimStart();
                 var isZefSlides = langLower === 'zef' && possibleSlidesSource.indexOf('ET.ZefSlides(') === 0;
                 var isHtml = (langLower === 'html');
-                var isExecutable = isPython || isRust || isJs || isTs || isSvelte;
+                var isExecutable = ${JSON.stringify(Object.keys(RUNNABLE))}.indexOf(langLower) >= 0;
                 
                 // Only assign blockId to executable blocks to match the parser
                 var currentBlockId = null;

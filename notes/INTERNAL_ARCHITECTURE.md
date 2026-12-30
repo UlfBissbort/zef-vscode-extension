@@ -155,6 +155,7 @@ src/
 ├── previewPanel.ts      # Webview creation, message handling, HTML generation
 ├── codeBlockParser.ts   # Markdown parsing, block detection
 ├── kernelManager.ts     # Python subprocess management
+├── kernelSession.ts     # Pure state machine for the kernel
 ├── rustExecutor.ts      # Rust code execution
 ├── jsExecutor.ts        # JavaScript execution
 ├── tsExecutor.ts        # TypeScript execution

@@ -12,9 +12,9 @@ Zef Notebook Kernel Runner
 A simple Python kernel that executes code cells and returns structured output.
 Communication is via stdin/stdout using JSON messages.
 
-Protocol:
-- Input: JSON object with {"code": "...", "cell_id": "..."}
-- Output: JSON object with {
+Protocol, one JSON object per line and one reply per request:
+- Input: {"cell_id": "...", "code": "...", "display": {"theme": "light" | "dark"}, "variables": {"name": value}}
+- Output: {
     "cell_id": "...",
     "status": "ok" | "error",
     "result": "repr of last expression or null",
@@ -25,8 +25,12 @@ Protocol:
   }
 """
 
-import sys
+import atexit
 import json
+import os
+import signal
+import sys
+import threading
 import traceback
 import io
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
@@ -134,6 +138,25 @@ class SideEffectCapture(io.StringIO):
         return self.effects
 
 
+def ignore_interrupts():
+    """A handler that does nothing, not SIG_IGN, which subprocesses would inherit."""
+    signal.signal(signal.SIGINT, lambda signum, frame: None)
+
+
+def describe_error(e):
+    """Must not raise: the user's own __str__ may."""
+    def attempt(f, fallback):
+        try:
+            return f()
+        except BaseException:
+            return fallback
+    return {
+        'type': type(e).__name__,
+        'message': attempt(lambda: str(e), '<message could not be shown>'),
+        'traceback': attempt(traceback.format_exc, ''),
+    }
+
+
 class ZefKernel:
     """Simple Python kernel with persistent namespace."""
     
@@ -161,27 +184,18 @@ class ZefKernel:
         try:
             with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture), \
                     notebook_rendering(display or {}, result['figures']):
-                # Try to compile as an expression first (to get return value)
-                # If that fails, compile as exec (statements)
-                last_result = self._execute_code(code)
-                
-                if last_result is not None:
-                    result["result"] = repr(last_result)
-                    
-        except SyntaxError as e:
+                try:
+                    signal.signal(signal.SIGINT, signal.default_int_handler)
+                    value = self._execute_code(code)
+                    if value is not None:
+                        result["result"] = repr(value)
+                finally:
+                    ignore_interrupts()
+        except BaseException as e:      # includes KeyboardInterrupt and SystemExit
+            ignore_interrupts()         # the signal may have landed in the finally above
             result["status"] = "error"
-            result["error"] = {
-                "type": "SyntaxError",
-                "message": str(e),
-                "traceback": traceback.format_exc()
-            }
-        except Exception as e:
-            result["status"] = "error"
-            result["error"] = {
-                "type": type(e).__name__,
-                "message": str(e),
-                "traceback": traceback.format_exc()
-            }
+            result["result"] = None
+            result["error"] = describe_error(e)
         
         result["stdout"] = stdout_capture.getvalue()
         result["stderr"] = stderr_capture.getvalue()
@@ -241,59 +255,44 @@ class ZefKernel:
         return last_value
 
 
-def main():
-    """Main loop - read JSON commands from stdin, execute, write JSON results to stdout."""
+def open_protocol():
+    """Keep the pipes for the protocol. User code gets an empty stdin, and a stdout that goes to the log."""
+    requests = os.fdopen(os.dup(0), 'r', encoding='utf-8')
+    replies = os.fdopen(os.dup(1), 'w', encoding='utf-8')
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.dup2(2, 1)
+    return requests, replies
+
+
+def serve(requests, replies):
+    """One reply for each request, until the extension closes the pipe."""
     kernel = ZefKernel()
-    
-    # Signal that kernel is ready
-    print(json.dumps({"status": "ready", "message": "Zef Kernel ready"}), flush=True)
-    
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        
-        try:
-            message = json.loads(line)
-            
-            if message.get("command") == "shutdown":
-                print(json.dumps({"status": "shutdown"}), flush=True)
-                break
+    pid = os.getpid()
+    for line in requests:
+        request = json.loads(line)
+        kernel.namespace.update(request['variables'])
+        result = kernel.execute(request['code'], request['cell_id'], request['display'])
+        if os.getpid() != pid:
+            os._exit(0)                 # a child forked by the cell must not answer for it
+        replies.write(json.dumps(result) + '\n')
+        replies.flush()
 
-            if message.get("command") == "inject_variables":
-                variables = message.get("variables", {})
-                kernel.namespace.update(variables)
-                print(json.dumps({
-                    "status": "ok",
-                    "command": "inject_variables",
-                    "count": len(variables)
-                }), flush=True)
-                continue
 
-            code = message.get("code", "")
-            cell_id = message.get("cell_id", "")
-            
-            result = kernel.execute(code, cell_id, message.get('display'))
-            print(json.dumps(result), flush=True)
-            
-        except json.JSONDecodeError as e:
-            print(json.dumps({
-                "status": "error",
-                "error": {
-                    "type": "JSONDecodeError",
-                    "message": f"Invalid JSON input: {e}",
-                    "traceback": ""
-                }
-            }), flush=True)
-        except Exception as e:
-            print(json.dumps({
-                "status": "error",
-                "error": {
-                    "type": type(e).__name__,
-                    "message": str(e),
-                    "traceback": traceback.format_exc()
-                }
-            }), flush=True)
+def main():
+    ignore_interrupts()
+    code = 0
+    try:
+        serve(*open_protocol())
+    except BaseException:
+        traceback.print_exc()
+        code = 1
+    # Run the exit hooks (Zef finishes database writes there), but never wait for a cell's threads.
+    limit = threading.Timer(2, os._exit, [code])
+    limit.daemon = True
+    limit.start()
+    atexit._run_exitfuncs()
+    os._exit(code)
 
 
 if __name__ == "__main__":

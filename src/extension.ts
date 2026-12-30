@@ -8,9 +8,10 @@ ET.TypeScriptFile('🍃-0fb1abbb8133f17cb56b',
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { CodeBlockProvider, findCodeBlockAtPosition, findCodeBlocks, findCodeBlockById, findDisplayCodeBlocks } from './codeBlockParser';
+import { CodeBlock, CodeBlockProvider, findCodeBlockAtPosition, findCodeBlocks, findDisplayCodeBlocks } from './codeBlockParser';
+import { RUNNABLE, relocateBlock } from './relocateBlock';
 import { createPreviewPanel, updatePreview, getPanel, scrollPreviewToLine, sendCellResult, setOnRunCode, sendSvelteResult, refreshAllPanels } from './previewPanel';
-import { getKernelManager, disposeKernelManager, CellResult } from './kernelManager';
+import { KernelManager, CellResult } from './kernelManager';
 import { getPythonPath, showPythonPicker, showSettingsPanel, setDefaultPython } from './configManager';
 import { executeRust, RustCellResult, isRustAvailable } from './rustExecutor';
 import { executeJs, JsCellResult, isBunAvailable } from './jsExecutor';
@@ -28,6 +29,8 @@ import { disposeSlidesPanels, openSlidesPanel, updateSlidesForDocument } from '.
 import { openGraphEntity } from './openGraphEntity';
 
 let statusBarItem: vscode.StatusBarItem;
+let kernel: KernelManager;
+let kernelOutput: vscode.OutputChannel;
 
 // Document paste provider for handling image paste in .zef.md and other files
 class ZefImagePasteProvider implements vscode.DocumentPasteEditProvider {
@@ -440,23 +443,23 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Register command to run a specific code block
     context.subscriptions.push(
-        vscode.commands.registerCommand('zef.runBlock', async (code: string, blockId?: number, language?: string) => {
-            if (language === 'rust') {
-                await runRustCode(context, code, blockId);
-            } else if (language === 'javascript' || language === 'js') {
-                await runJsCode(context, code, blockId);
-            } else if (language === 'typescript' || language === 'ts') {
-                await runTsCode(context, code, blockId);
-            } else {
-                await runCodeInKernel(context, code, blockId);
+        vscode.commands.registerCommand('zef.runBlock', async (code?: string, blockId?: number, language?: string) => {
+            if (code === undefined) {        // started from the command palette
+                await vscode.commands.executeCommand('zef.runBlockAtCursor');
+                return;
             }
+            await runBlock(context, code, blockId, language);
         })
     );
 
     // Register command to compile a Svelte component
     context.subscriptions.push(
-        vscode.commands.registerCommand('zef.compileSvelte', async (code: string, blockId?: number) => {
-            await compileSvelteBlock(context, code, blockId);
+        vscode.commands.registerCommand('zef.compileSvelte', async (code?: string, blockId?: number) => {
+            if (code === undefined) {
+                await vscode.commands.executeCommand('zef.runBlockAtCursor');
+                return;
+            }
+            await runBlock(context, code, blockId, 'svelte');
         })
     );
     // Register command to run code block at cursor
@@ -481,17 +484,7 @@ export function activate(context: vscode.ExtensionContext) {
 
             const block = findCodeBlockAtPosition(editor.document, editor.selection.active);
             if (block) {
-                if (block.language === 'rust') {
-                    await runRustCode(context, block.code, block.blockId);
-                } else if (block.language === 'javascript' || block.language === 'js') {
-                    await runJsCode(context, block.code, block.blockId);
-                } else if (block.language === 'typescript' || block.language === 'ts') {
-                    await runTsCode(context, block.code, block.blockId);
-                } else if (block.language === 'svelte') {
-                    await compileSvelteBlock(context, block.code, block.blockId);
-                } else {
-                    await runCodeInKernel(context, block.code, block.blockId);
-                }
+                await runBlock(context, block.code, block.blockId, block.language);
             } else {
                 vscode.window.showWarningMessage('Zef: Cursor is not inside a code block');
             }
@@ -528,17 +521,7 @@ export function activate(context: vscode.ExtensionContext) {
             // Set up callback to run code from preview panel
             // The callback now receives documentUri to correctly target the right panel/file
             setOnRunCode((code: string, blockId: number, language: string, documentUri: vscode.Uri) => {
-                if (language === 'rust' || language === 'rs') {
-                    runRustCode(context, code, blockId, documentUri);
-                } else if (language === 'javascript' || language === 'js') {
-                    runJsCode(context, code, blockId, documentUri);
-                } else if (language === 'typescript' || language === 'ts') {
-                    runTsCode(context, code, blockId, documentUri);
-                } else if (language === 'svelte') {
-                    compileSvelteBlock(context, code, blockId, documentUri);
-                } else {
-                    runCodeInKernel(context, code, blockId, documentUri);
-                }
+                runBlock(context, code, blockId, language, documentUri);
             });
             
             createPreviewPanel(context);
@@ -565,25 +548,39 @@ export function activate(context: vscode.ExtensionContext) {
         })
     );
 
-    // Register kernel restart command
-    context.subscriptions.push(
-        vscode.commands.registerCommand('zef.restartKernel', async () => {
-            const kernel = getKernelManager(context.extensionPath);
-            try {
-                await kernel.restart();
-                resetLog();
-                vscode.window.showInformationMessage('Zef: Kernel restarted');
-            } catch (e: any) {
-                vscode.window.showErrorMessage(`Zef: Failed to restart kernel - ${e.message}`);
-            }
-        })
+    // Python kernel: output channel, status bar item while a cell runs, commands
+    kernelOutput = vscode.window.createOutputChannel('Zef Kernel');
+    const interruptItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
+    interruptItem.text = '$(debug-stop) Interrupt Python';
+    interruptItem.tooltip = 'Zef: a Python cell is running. Click to interrupt it and cancel waiting cells.';
+    interruptItem.command = 'zef.interruptKernel';
+    kernel = new KernelManager(
+        path.join(context.extensionPath, 'kernel', 'zef_kernel.py'),
+        text => kernelOutput.appendLine(text),
+        session => session.jobs.length > 0 ? interruptItem.show() : interruptItem.hide()
     );
 
-    // Register show kernel output command
+    const restartKernel = () => {
+        kernel.stop('Kernel was restarted');
+        resetLog();
+        vscode.window.showInformationMessage('Zef: Kernel restarted');
+    };
+
     context.subscriptions.push(
-        vscode.commands.registerCommand('zef.showKernelOutput', () => {
-            const kernel = getKernelManager(context.extensionPath);
-            kernel.showOutput();
+        kernelOutput,
+        interruptItem,
+        vscode.commands.registerCommand('zef.restartKernel', restartKernel),
+        vscode.commands.registerCommand('zef.showKernelOutput', () => kernelOutput.show()),
+        vscode.commands.registerCommand('zef.interruptKernel', async () => {
+            const mayNotStop = kernel.session.interrupted || process.platform === 'win32';
+            kernel.interrupt();
+            if (kernel.session.interrupted && mayNotStop) {
+                const choice = await vscode.window.showWarningMessage(
+                    'Zef: The Python cell may not react to the interrupt. Restarting the kernel ends it, but all variables will be lost.',
+                    'Restart Kernel'
+                );
+                if (choice) { restartKernel(); }
+            }
         })
     );
 
@@ -841,7 +838,71 @@ async function handleMissingRuntime(runtime: 'python' | 'rust' | 'bun'): Promise
     return false; // Execution should not continue
 }
 
-async function runCodeInKernel(context: vscode.ExtensionContext, code: string, blockId?: number, documentUri?: vscode.Uri): Promise<void> {
+/** A block that was started, and the document it belongs to. */
+interface Run {
+    code: string;
+    language: string;
+    blockId?: number;       // as numbered by the preview or the editor that started it
+    fileBlockId?: number;   // as numbered by findCodeBlocks; missing if it does not know the block
+    uri: vscode.Uri;
+}
+
+async function runBlock(
+    context: vscode.ExtensionContext, code: string, blockId?: number, language: string = 'python',
+    uri: vscode.Uri | undefined = vscode.window.activeTextEditor?.document.uri
+): Promise<void> {
+    if (!uri) { return; }
+    const blocks = findCodeBlocks(await vscode.workspace.openTextDocument(uri));
+    const fileBlockId = blockId === undefined ? undefined : relocateBlock(blocks, blockId, code, language)?.blockId;
+    const run: Run = { code, language, blockId, fileBlockId, uri };
+    switch (RUNNABLE[language.toLowerCase()]) {
+        case 'rust': return runRustCode(run);
+        case 'javascript': return runJsCode(run);
+        case 'typescript': return runTsCode(run);
+        case 'svelte': return compileSvelteBlock(context, run);
+        default: return runCodeInKernel(run);
+    }
+}
+
+/**
+ * Show a result in the preview and write it to the file. The document may have changed while the
+ * block ran, so the block is looked up again. If it is not certain, the text goes to the output channel instead.
+ */
+async function deliver(
+    run: Run,
+    show: (blockId: number) => void,
+    write?: (edit: vscode.TextEditorEdit, document: vscode.TextDocument, block: CodeBlock) => void,
+    text?: string
+): Promise<void> {
+    if (run.blockId === undefined) { return; }
+    if (run.fileBlockId === undefined) {
+        // The preview also numbers cells that findCodeBlocks does not know, such as those of a .py file.
+        show(run.blockId);
+        return;
+    }
+    const document = await vscode.workspace.openTextDocument(run.uri);
+    const editor = write && (vscode.window.visibleTextEditors.find(e => e.document === document)
+        ?? await vscode.window.showTextDocument(document, vscode.ViewColumn.One, true));
+
+    const block = relocateBlock(findCodeBlocks(document), run.fileBlockId, run.code, run.language);
+    if (!block) {
+        const changed = 'Zef: The code block changed while it ran, so its result was not added to the document.';
+        if (!text) {
+            vscode.window.showWarningMessage(changed);
+            return;
+        }
+        kernelOutput.appendLine(`Result of a code block that changed while it ran:\n${text}`);
+        vscode.window.showWarningMessage(`${changed} It is in the output.`, 'Show Output')
+            .then(choice => choice && kernelOutput.show());
+        return;
+    }
+    show(run.blockId + block.blockId - run.fileBlockId);
+    if (editor && write) {
+        await editor.edit(edit => write(edit, document, block));
+    }
+}
+
+async function runCodeInKernel(run: Run): Promise<void> {
     const pythonPath = getPythonPath();
     
     if (!pythonPath) {
@@ -859,30 +920,24 @@ async function runCodeInKernel(context: vscode.ExtensionContext, code: string, b
         return;
     }
 
-    const kernel = getKernelManager(context.extensionPath);
-    const cellId = `cell-${Date.now()}`;
-
     try {
-        // Show running indicator
-        vscode.window.setStatusBarMessage('$(sync~spin) Running code...', 5000);
-
-        // Inject variables from JS/TS blocks into the Python kernel
-        const pendingVars = getLog().mergedNamespace;
-        if (Object.keys(pendingVars).length > 0) {
-            await kernel.injectVariables(pendingVars, finalPythonPath);
-        }
-
         const startTime = Date.now();
         const themeKind = vscode.window.activeColorTheme.kind;
         const display = {
             // The Markdown preview currently has a fixed dark stylesheet.
             // Other execution surfaces follow the editor's appearance.
-            theme: (blockId !== undefined ? 'dark' :
+            theme: (run.blockId !== undefined ? 'dark' :
                 themeKind === vscode.ColorThemeKind.Light || themeKind === vscode.ColorThemeKind.HighContrastLight
                     ? 'light' : 'dark') as 'light' | 'dark'
         };
-        const result = await kernel.execute(code, cellId, finalPythonPath, display);
+        // Variables from JS/TS blocks travel with the cell
+        const outcome = await kernel.execute(finalPythonPath, { code: run.code, display, variables: getLog().mergedNamespace });
         const durationMs = Date.now() - startTime;
+        if (!outcome.ok) {
+            await showKernelFailure(outcome.message, run);
+            return;
+        }
+        const result = outcome.result;
 
         // Upload matplotlib figures to hash store and add as side effects
         if (result.figures && result.figures.length > 0) {
@@ -908,22 +963,14 @@ async function runCodeInKernel(context: vscode.ExtensionContext, code: string, b
         // Record Python execution in log (no captured variables for now)
         pushRecord({
             language: 'python',
-            contentHash: contentHash(code),
+            contentHash: contentHash(run.code),
             capturedVariables: {},
             nonSerializable: [],
             executedAt: startTime,
             durationMs
         });
 
-        // Send result to preview panel for the specific document
-        if (blockId !== undefined) {
-            sendCellResult(blockId, result, documentUri);
-        }
-
-        // Write result to the file as an Output block
-        if (blockId !== undefined) {
-            await writeOutputToFile(blockId, result, documentUri);
-        }
+        await deliverCellResult(run, result);
 
         if (result.status === 'error' && result.error) {
             vscode.window.showErrorMessage(`Zef: ${result.error.type}: ${result.error.message}`);
@@ -938,10 +985,21 @@ async function runCodeInKernel(context: vscode.ExtensionContext, code: string, b
     }
 }
 
+/** The cell has no result. Tell the preview, so that its Run button resets, but leave the file alone. */
+async function showKernelFailure(message: string, run: Run): Promise<void> {
+    await deliver(run, blockId => sendCellResult(blockId, {
+        cell_id: '', status: 'error', result: null, stdout: '', stderr: '', side_effects: [], figures: [],
+        error: { type: 'KernelError', message, traceback: '' }
+    }, run.uri));
+    if (await vscode.window.showErrorMessage(`Zef: ${message}`, 'Show Output')) {
+        kernelOutput.show();
+    }
+}
+
 /**
  * Run Rust code and write results to the file
  */
-async function runRustCode(context: vscode.ExtensionContext, code: string, blockId?: number, documentUri?: vscode.Uri): Promise<void> {
+async function runRustCode(run: Run): Promise<void> {
     // Check if Rust is available
     const rustAvailable = await isRustAvailable();
     if (!rustAvailable) {
@@ -955,7 +1013,7 @@ async function runRustCode(context: vscode.ExtensionContext, code: string, block
         // Show running indicator
         vscode.window.setStatusBarMessage('$(sync~spin) Compiling Rust...', 5000);
         
-        const result = await executeRust(code, cellId);
+        const result = await executeRust(run.code, cellId);
         
         // Convert RustCellResult to CellResult format for compatibility
         const cellResult: CellResult = {
@@ -969,15 +1027,7 @@ async function runRustCode(context: vscode.ExtensionContext, code: string, block
             error: result.error
         };
         
-        // Send result to preview panel for the specific document
-        if (blockId !== undefined) {
-            sendCellResult(blockId, cellResult, documentUri);
-        }
-        
-        // Write result to the file as an Output block
-        if (blockId !== undefined) {
-            await writeOutputToFile(blockId, cellResult, documentUri);
-        }
+        await deliverCellResult(run, cellResult);
         
         if (result.status === 'error' && result.error) {
             vscode.window.showErrorMessage(`Zef Rust: ${result.error.type}: ${result.error.message}`);
@@ -992,7 +1042,7 @@ async function runRustCode(context: vscode.ExtensionContext, code: string, block
     }
 }
 
-async function runJsCode(context: vscode.ExtensionContext, code: string, blockId?: number, documentUri?: vscode.Uri): Promise<void> {
+async function runJsCode(run: Run): Promise<void> {
     // Check if Bun is available
     const bunAvailable = await isBunAvailable();
     if (!bunAvailable) {
@@ -1007,13 +1057,13 @@ async function runJsCode(context: vscode.ExtensionContext, code: string, blockId
         vscode.window.setStatusBarMessage('$(sync~spin) Running JavaScript...', 5000);
 
         const startTime = Date.now();
-        const result = await executeJs(code, cellId);
+        const result = await executeJs(run.code, cellId);
         const durationMs = Date.now() - startTime;
 
         // Record in execution log
         pushRecord({
             language: 'js',
-            contentHash: contentHash(code),
+            contentHash: contentHash(run.code),
             capturedVariables: result.capturedVariables,
             nonSerializable: result.nonSerializable,
             executedAt: startTime,
@@ -1032,15 +1082,7 @@ async function runJsCode(context: vscode.ExtensionContext, code: string, blockId
             error: result.error
         };
 
-        // Send result to preview panel for the specific document
-        if (blockId !== undefined) {
-            sendCellResult(blockId, cellResult, documentUri);
-        }
-
-        // Write result to the file as an Output block
-        if (blockId !== undefined) {
-            await writeOutputToFile(blockId, cellResult, documentUri);
-        }
+        await deliverCellResult(run, cellResult);
 
         if (result.status === 'error' && result.error) {
             vscode.window.showErrorMessage(`Zef JS: ${result.error.type}: ${result.error.message}`);
@@ -1055,7 +1097,7 @@ async function runJsCode(context: vscode.ExtensionContext, code: string, blockId
     }
 }
 
-async function runTsCode(context: vscode.ExtensionContext, code: string, blockId?: number, documentUri?: vscode.Uri): Promise<void> {
+async function runTsCode(run: Run): Promise<void> {
     // Check if Bun is available (TS uses bun too)
     const bunAvailable = await isTsBunAvailable();
     if (!bunAvailable) {
@@ -1070,13 +1112,13 @@ async function runTsCode(context: vscode.ExtensionContext, code: string, blockId
         vscode.window.setStatusBarMessage('$(sync~spin) Running TypeScript...', 5000);
 
         const startTime = Date.now();
-        const result = await executeTs(code, cellId);
+        const result = await executeTs(run.code, cellId);
         const durationMs = Date.now() - startTime;
 
         // Record in execution log
         pushRecord({
             language: 'ts',
-            contentHash: contentHash(code),
+            contentHash: contentHash(run.code),
             capturedVariables: result.capturedVariables,
             nonSerializable: result.nonSerializable,
             executedAt: startTime,
@@ -1095,15 +1137,7 @@ async function runTsCode(context: vscode.ExtensionContext, code: string, blockId
             error: result.error
         };
 
-        // Send result to preview panel for the specific document
-        if (blockId !== undefined) {
-            sendCellResult(blockId, cellResult, documentUri);
-        }
-
-        // Write result to the file as an Output block
-        if (blockId !== undefined) {
-            await writeOutputToFile(blockId, cellResult, documentUri);
-        }
+        await deliverCellResult(run, cellResult);
 
         if (result.status === 'error' && result.error) {
             vscode.window.showErrorMessage(`Zef TS: ${result.error.type}: ${result.error.message}`);
@@ -1121,7 +1155,7 @@ async function runTsCode(context: vscode.ExtensionContext, code: string, blockId
 /**
  * Compile a Svelte component and write the rendered HTML to the file
  */
-async function compileSvelteBlock(context: vscode.ExtensionContext, code: string, blockId?: number, documentUri?: vscode.Uri): Promise<void> {
+async function compileSvelteBlock(context: vscode.ExtensionContext, run: Run): Promise<void> {
     // Check if Bun is available (required for Svelte compilation)
     const bunAvailable = await isBunAvailable();
     if (!bunAvailable) {
@@ -1133,22 +1167,18 @@ async function compileSvelteBlock(context: vscode.ExtensionContext, code: string
         // Show compiling indicator
         vscode.window.setStatusBarMessage('$(sync~spin) Compiling Svelte...', 5000);
         
-        const result = await compileSvelteComponent(code, context.extensionPath);
+        const result = await compileSvelteComponent(run.code, context.extensionPath);
         
-        // Send result to preview panel for the specific document
-        if (blockId !== undefined) {
-            sendSvelteResult(blockId, result, documentUri, code);
-        }
-        
-        // Write result to the file as a rendered-html block
-        if (blockId !== undefined) {
-            await writeSvelteResultToFile(blockId, result, documentUri);
-        }
+        await deliver(
+            run,
+            blockId => sendSvelteResult(blockId, result, run.uri, run.code),
+            (edit, document, block) => writeSvelteResult(edit, document, block, result)
+        );
         
         if (result.success) {
             // Save Svelte source to hash store (fire-and-forget)
             const service = TokoloshService.getInstance();
-            service.uploadZefValue('ET.SvelteComponent', Buffer.from(code)).then(hash => {
+            service.uploadZefValue('ET.SvelteComponent', Buffer.from(run.code)).then(hash => {
                 if (hash) { console.log('Svelte component saved to hash store:', hash); }
             });
 
@@ -1177,47 +1207,9 @@ async function compileSvelteBlock(context: vscode.ExtensionContext, code: string
 /**
  * Write the Svelte compilation result to the file as a rendered-html block
  */
-async function writeSvelteResultToFile(blockId: number, result: SvelteCompileResult, documentUri?: vscode.Uri): Promise<void> {
-    // Get document from the provided URI, or fall back to active editor
-    let document: vscode.TextDocument | undefined;
-    let editor: vscode.TextEditor | undefined;
-    
-    // Use the provided documentUri if available (passed from the panel that initiated the compile)
-    const targetDocUri = documentUri;
-    if (targetDocUri) {
-        editor = vscode.window.visibleTextEditors.find(e => e.document.uri.toString() === targetDocUri.toString());
-        if (editor) {
-            document = editor.document;
-        } else {
-            try {
-                document = await vscode.workspace.openTextDocument(targetDocUri);
-                editor = await vscode.window.showTextDocument(document, vscode.ViewColumn.One, true);
-            } catch (e) {
-                // Silently fail, will try fallback
-            }
-        }
-    }
-    
-    if (!editor || !document) {
-        editor = vscode.window.activeTextEditor;
-        if (!editor) {
-            return;
-        }
-        document = editor.document;
-    }
-    
-    if (!isZefDocument(document)) {
-        return;
-    }
-    
+function writeSvelteResult(edit: vscode.TextEditorEdit, document: vscode.TextDocument, block: CodeBlock, result: SvelteCompileResult): void {
     // Check frontmatter settings - if persist_output is false, don't save rendered HTML
     if (!shouldPersistSvelteOutput(document.getText())) {
-        return;
-    }
-    
-    const block = findCodeBlockById(document, blockId);
-    
-    if (!block) {
         return;
     }
     
@@ -1231,60 +1223,23 @@ async function writeSvelteResultToFile(blockId: number, result: SvelteCompileRes
     
     const renderedBlock = '\n````rendered-html\n' + renderedContent + '\n````';
     
-    await editor.edit(editBuilder => {
-        if (block.renderedHtmlRange) {
-            editBuilder.replace(block.renderedHtmlRange, renderedBlock);
-        } else {
-            editBuilder.insert(block.range.end, renderedBlock);
-        }
-    });
+    edit.replace(block.renderedHtmlRange ?? new vscode.Range(block.range.end, block.range.end), renderedBlock);
+}
+
+function deliverCellResult(run: Run, result: CellResult): Promise<void> {
+    return deliver(
+        run,
+        blockId => sendCellResult(blockId, result, run.uri),
+        (edit, document, block) => writeCellResult(edit, document, block, result),
+        [result.stdout, result.result, result.error && (result.error.traceback || `${result.error.type}: ${result.error.message}`)]
+            .filter(Boolean).join('\n') || 'No output'
+    );
 }
 
 /**
- * Write the execution result to the file as an Output block after the code block
+ * Write the execution result as Result and Side Effects blocks after the code block
  */
-async function writeOutputToFile(blockId: number, result: CellResult, documentUri?: vscode.Uri): Promise<void> {
-    // Use the provided documentUri if available (passed from the panel that initiated the run)
-    let document: vscode.TextDocument | undefined;
-    let editor: vscode.TextEditor | undefined;
-    
-    const targetDocUri = documentUri;
-    if (targetDocUri) {
-        // Find editor for this document, or open it
-        editor = vscode.window.visibleTextEditors.find(e => e.document.uri.toString() === targetDocUri.toString());
-        if (editor) {
-            document = editor.document;
-        } else {
-            // Document might be open but not visible, try to get it
-            try {
-                document = await vscode.workspace.openTextDocument(targetDocUri);
-                // We need an editor to make edits, so show the document
-                editor = await vscode.window.showTextDocument(document, vscode.ViewColumn.One, true);
-            } catch (e) {
-                // Silently fail, will try fallback
-            }
-        }
-    }
-    
-    // Fallback to active editor
-    if (!editor || !document) {
-        editor = vscode.window.activeTextEditor;
-        if (!editor) {
-            return;
-        }
-        document = editor.document;
-    }
-    
-    if (!isZefDocument(document)) {
-        return;
-    }
-    
-    const block = findCodeBlockById(document, blockId);
-    
-    if (!block) {
-        return;
-    }
-    
+function writeCellResult(edit: vscode.TextEditorEdit, document: vscode.TextDocument, block: CodeBlock, result: CellResult): void {
     const docText = document.getText();
     const persistOutput = shouldPersistOutput(docText, block.language);
     const persistSideEffects = shouldPersistSideEffects(docText, block.language);
@@ -1341,38 +1296,18 @@ async function writeOutputToFile(blockId: number, result: CellResult, documentUr
     const resultBlock = '\n````Result\n' + resultContent + '\n````';
     const sideEffectsBlock = '\n````Side Effects\n' + sideEffectsContent + '\n````';
     
-    // Only write result block if persist_output is true
-    if (persistOutput) {
-        await editor.edit(editBuilder => {
-            if (block.resultRange) {
-                editBuilder.replace(block.resultRange, resultBlock);
-            } else {
-                editBuilder.insert(block.range.end, resultBlock);
-            }
-        });
-    }
-    
-    // Only write side effects block if persist_side_effects is true
-    if (persistSideEffects) {
-        // Re-fetch block after first edit to get updated positions
-        const updatedBlock = findCodeBlockById(document, blockId);
-        if (updatedBlock) {
-            await editor.edit(editBuilder => {
-                if (updatedBlock.sideEffectsRange) {
-                    editBuilder.replace(updatedBlock.sideEffectsRange, sideEffectsBlock);
-                } else {
-                    // Insert after result block if it exists, otherwise after code block
-                    const insertPos = updatedBlock.resultRange ? updatedBlock.resultRange.end : updatedBlock.range.end;
-                    editBuilder.insert(insertPos, sideEffectsBlock);
-                }
-            });
-        }
-    }
+    // The two blocks follow the code block directly. One that is not to be persisted stays as it is.
+    const existing = (range?: vscode.Range) => range ? document.getText(range) : '';
+    edit.replace(
+        new vscode.Range(block.range.end, (block.sideEffectsRange ?? block.resultRange ?? block.range).end),
+        (persistOutput ? resultBlock : existing(block.resultRange))
+            + (persistSideEffects ? sideEffectsBlock : existing(block.sideEffectsRange))
+    );
 }
 
-export function deactivate() {
-    disposeKernelManager();
+export function deactivate(): Promise<void> | undefined {
     disposeJsonValidator();
     disposeSlidesPanels();
     TokoloshService.getInstance().dispose();
+    return kernel?.stop('VS Code is closing');
 }

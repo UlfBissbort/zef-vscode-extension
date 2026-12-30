@@ -117,6 +117,10 @@
         "title": "Zef: Settings"
       },
       {
+        "command": "zef.interruptKernel",
+        "title": "Zef: Interrupt Kernel"
+      },
+      {
         "command": "zef.restartKernel",
         "title": "Zef: Restart Kernel"
       },
@@ -242,6 +246,7 @@
     "compile": "npm run generate:svelte-catalog && tsc -p ./",
     "watch": "npm run generate:svelte-catalog && tsc -watch -p ./",
     "lint": "eslint src --ext ts",
+    "test:kernel": "npx tsx --test test/kernelSession.test.ts test/kernel.test.ts test/relocateBlock.test.ts",
     "test:math": "npm run compile && node --test test/mathProtection.test.js",
     "test:obsidian-images": "npx tsx --test test/obsidianImageEmbed.test.ts",
     "test:zefnet-wire": "npx tsx --test test/zefnetWire.test.ts",

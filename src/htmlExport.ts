@@ -18,6 +18,7 @@ ET.TypeScriptFile('🍃-1f4b891a32a1b694a155',
  */
 
 import { protectMath } from './mathProtection';
+import { RUNNABLE_FENCE } from './relocateBlock';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -95,7 +96,7 @@ export function inlineKatexFonts(katexCss: string, fonts: Map<string, Buffer>): 
  */
 export function parseRenderedBlocks(sourceText: string): Record<number, string> {
     const result: Record<number, string> = {};
-    const regex = /```(?:python|py|rust|rs|javascript|js|typescript|ts|svelte)\s*\n[\s\S]*?```(?:\s*\n````(?:Result|Output)\s*\n[\s\S]*?````)?(?:\s*\n````Side Effects\s*\n[\s\S]*?````)?(?:\s*\n````rendered-html\s*\n([\s\S]*?)````)?/gi;
+    const regex = new RegExp('```(?:' + RUNNABLE_FENCE + ')\\s*\\n[\\s\\S]*?```(?:\\s*\\n````(?:Result|Output)\\s*\\n[\\s\\S]*?````)?(?:\\s*\\n````Side Effects\\s*\\n[\\s\\S]*?````)?(?:\\s*\\n````rendered-html\\s*\\n([\\s\\S]*?)````)?', 'gi');
     let blockId = 0;
     let match;
     while ((match = regex.exec(sourceText)) !== null) {
