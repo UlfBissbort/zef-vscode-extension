@@ -3,7 +3,8 @@ ET.MarkdownDocument('🍃-1ceb0fca35a9715530b4',
   title='ZefNet v2 Oracle Fixtures',
   tag_=['zefnet', 'zefnet-v2', 'fixtures', 'tests'],
   blurb='Byte-for-byte copies of the zefnet_message_encoding v2 fixtures used by the extension wire tests.',
-  created=Time('2026-11-18 22:40:00 +0800')
+  created=Time('2026-11-18 22:40:00 +0800'),
+  importance=1
 )
 +++
 

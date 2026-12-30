@@ -1,3 +1,10 @@
+/* +++
+ET.JavaScriptFile('🍃-304bdb6c0bb1ca9f3d66',
+  tag_=[],
+  created=Time('2026-11-06 08:28:20 +0800')
+)
++++ */
+
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');

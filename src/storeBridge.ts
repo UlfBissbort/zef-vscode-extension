@@ -1,3 +1,10 @@
+/* +++
+ET.TypeScriptFile('🍃-f6dbddf76291600fdeec',
+  tag_=[],
+  created=Time('2026-11-06 08:45:26 +0800')
+)
++++ */
+
 import { execFile, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';

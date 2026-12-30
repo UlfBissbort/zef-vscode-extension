@@ -29,8 +29,82 @@ import sys
 import json
 import traceback
 import io
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from code import InteractiveInterpreter
+
+
+def matplotlib_defaults(theme):
+    """Pure mapping from a display preference to Matplotlib defaults."""
+    if theme not in ('light', 'dark'):
+        raise ValueError('display.theme must be light or dark')
+    dark = theme == 'dark'
+    background = '#16181D' if dark else '#FFFFFF'
+    foreground = '#E6E8ED' if dark else '#20242B'
+    return {
+        'figure.facecolor': background,
+        'axes.facecolor': '#1C1F26' if dark else '#FFFFFF',
+        'text.color': foreground, 'axes.labelcolor': foreground,
+        'xtick.color': foreground, 'ytick.color': foreground,
+        'axes.edgecolor': '#626B79' if dark else '#8793A5',
+        'grid.color': '#626B79' if dark else '#8793A5',
+        'legend.facecolor': '#22262E' if dark else '#FFFFFF',
+        'legend.edgecolor': '#626B79' if dark else '#8793A5',
+        'savefig.facecolor': 'auto', 'savefig.edgecolor': 'auto',
+    }
+
+
+@contextmanager
+def notebook_rendering(display, figures):
+    """Adapt Matplotlib's process-local API for one request; restore it on exit."""
+    theme = display.get('theme', 'light')
+    defaults = matplotlib_defaults(theme)
+    try:
+        import matplotlib
+    except ModuleNotFoundError as exc:
+        if exc.name != 'matplotlib':
+            raise
+        yield
+        return
+    from cycler import cycler
+    defaults['axes.prop_cycle'] = cycler(color=(
+        ['#6CA6E0', '#F2A65A', '#7BC88F', '#EF7B7B', '#B497E0',
+         '#C9A27E', '#EE9AD0', '#AEB4BE', '#D5D06A', '#5FCFDD']
+        if theme == 'dark' else
+        ['#1F77B4', '#DD6A07', '#2CA02C', '#D62728', '#9467BD',
+         '#8C564B', '#D45FA8', '#7F7F7F', '#8F9014', '#0E97A6']))
+    with matplotlib.rc_context(rc=defaults):
+        import matplotlib.pyplot as plt
+        original_show = plt.show
+
+        def show(*args, **kwargs):
+            figures.extend(capture_figures(theme))
+
+        plt.show = show
+        try:
+            yield
+        finally:
+            try:
+                figures.extend(capture_figures(theme))
+            finally:
+                plt.show = original_show
+
+
+def capture_figures(theme):
+    """Return image values without overriding author-specified colors."""
+    import base64
+    import matplotlib.pyplot as plt
+    figures = []
+    for num in plt.get_fignums():
+        fig = plt.figure(num)
+        try:
+            buf = io.BytesIO()
+            fig.savefig(buf, format='png', dpi=100, bbox_inches='tight')
+            figures.append({'mime': 'image/png',
+                            'data': base64.b64encode(buf.getvalue()).decode('ascii'),
+                            'theme': theme})
+        finally:
+            plt.close(fig)
+    return figures
 
 
 class SideEffectCapture(io.StringIO):
@@ -67,7 +141,7 @@ class ZefKernel:
         self.namespace = {"__name__": "__main__", "__doc__": None}
         self.interpreter = InteractiveInterpreter(self.namespace)
     
-    def execute(self, code: str, cell_id: str = "") -> dict:
+    def execute(self, code: str, cell_id: str = "", display=None) -> dict:
         """Execute code and return structured output."""
         result = {
             "cell_id": cell_id,
@@ -85,7 +159,8 @@ class ZefKernel:
         stderr_capture = SideEffectCapture("stderr")
         
         try:
-            with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
+            with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture), \
+                    notebook_rendering(display or {}, result['figures']):
                 # Try to compile as an expression first (to get return value)
                 # If that fails, compile as exec (statements)
                 last_result = self._execute_code(code)
@@ -114,37 +189,7 @@ class ZefKernel:
         # Collect all side effects (stdout and stderr events)
         result["side_effects"] = stdout_capture.get_effects() + stderr_capture.get_effects()
         
-        # Capture any matplotlib figures created during execution
-        result["figures"] = self._capture_figures()
-        
         return result
-    
-    def _capture_figures(self) -> list:
-        """Capture any open matplotlib figures as base64 PNG data."""
-        if 'matplotlib.pyplot' not in sys.modules:
-            return []
-        
-        import matplotlib.pyplot as plt
-        fignums = plt.get_fignums()
-        if not fignums:
-            return []
-        
-        import base64
-        figures = []
-        for num in fignums:
-            fig = plt.figure(num)
-            # Darken axes/subplot backgrounds to match figure background
-            for ax in fig.get_axes():
-                ax.set_facecolor('#0f0f0f')
-            buf = io.BytesIO()
-            fig.savefig(buf, format='png', dpi=100, bbox_inches='tight',
-                        facecolor='#0f0f0f', edgecolor='none')
-            buf.seek(0)
-            data = base64.b64encode(buf.read()).decode('ascii')
-            figures.append({'mime': 'image/png', 'data': data})
-        
-        plt.close('all')
-        return figures
     
     def _execute_code(self, code: str):
         """
@@ -228,7 +273,7 @@ def main():
             code = message.get("code", "")
             cell_id = message.get("cell_id", "")
             
-            result = kernel.execute(code, cell_id)
+            result = kernel.execute(code, cell_id, message.get('display'))
             print(json.dumps(result), flush=True)
             
         except json.JSONDecodeError as e:

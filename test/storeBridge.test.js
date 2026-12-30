@@ -1,3 +1,10 @@
+/* +++
+ET.JavaScriptFile('🍃-a0007c6afabba9ad38d3',
+  tag_=[],
+  created=Time('2026-11-06 08:47:58 +0800')
+)
++++ */
+
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { StoreBridge } = require('../out/storeBridge');

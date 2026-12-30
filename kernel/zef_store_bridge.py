@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# +++
+# ET.PythonFile('🍃-45215ab3b3d2c3de20f6',
+#   tag_=[],
+#   created=Time('2026-11-06 08:44:43 +0800')
+# )
+# +++
+
 """One bounded JSON request per process; native Store transport stays in Zef.
 
 No eval, remote endpoint overrides, database provisioning, or legacy store fallback.

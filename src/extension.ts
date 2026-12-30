@@ -873,7 +873,15 @@ async function runCodeInKernel(context: vscode.ExtensionContext, code: string, b
         }
 
         const startTime = Date.now();
-        const result = await kernel.execute(code, cellId, finalPythonPath);
+        const themeKind = vscode.window.activeColorTheme.kind;
+        const display = {
+            // The Markdown preview currently has a fixed dark stylesheet.
+            // Other execution surfaces follow the editor's appearance.
+            theme: (blockId !== undefined ? 'dark' :
+                themeKind === vscode.ColorThemeKind.Light || themeKind === vscode.ColorThemeKind.HighContrastLight
+                    ? 'light' : 'dark') as 'light' | 'dark'
+        };
+        const result = await kernel.execute(code, cellId, finalPythonPath, display);
         const durationMs = Date.now() - startTime;
 
         // Upload matplotlib figures to hash store and add as side effects

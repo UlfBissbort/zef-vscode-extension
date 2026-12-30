@@ -1,3 +1,12 @@
++++
+ET.MarkdownDocument('🍃-2dca6c7845f83213b49d',
+  title='store-runtime-adapter',
+  importance=1,
+  tag_=[],
+  created=Time('2026-11-06 08:48:33 +0800')
+)
++++
+
 # Store runtime adapter
 
 ## Contract and decision

@@ -19,6 +19,7 @@ export interface SideEffect {
 export interface FigureData {
     mime: string;   // e.g., 'image/png'
     data: string;   // base64-encoded image data
+    theme?: 'light' | 'dark'; // Requested appearance; explicit author styling takes precedence
 }
 
 export interface CellResult {
@@ -39,6 +40,7 @@ export interface CellResult {
 interface ExecuteRequest {
     code: string;
     cell_id: string;
+    display: { theme: 'light' | 'dark' };
 }
 
 interface KernelMessage {
@@ -196,7 +198,8 @@ export class KernelManager {
     /**
      * Execute code in the kernel
      */
-    async execute(code: string, cellId: string, pythonPath: string): Promise<CellResult> {
+    async execute(code: string, cellId: string, pythonPath: string,
+        display: { theme: 'light' | 'dark' } = { theme: 'light' }): Promise<CellResult> {
         // Start kernel if not running or Python path changed
         if (!this.isAlive() || this.pythonPath !== pythonPath) {
             await this.start(pythonPath);
@@ -209,6 +212,7 @@ export class KernelManager {
         const request: ExecuteRequest = {
             code,
             cell_id: cellId,
+            display,
         };
 
         const json = JSON.stringify(request);
