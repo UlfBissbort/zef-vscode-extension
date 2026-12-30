@@ -17,7 +17,7 @@ The extension renders trusted, reusable Svelte components from typed Zef entity 
 - Each source has a Zen header declaring the root entity type or types it owns.
 - `npm run compile` scans those headers and writes `src/generated/zefSvelteComponentCatalog.ts`.
 - The generated catalogue is static: document data chooses among bundled components but cannot load arbitrary modules.
-- At preview time, a `zef` fence is parsed as JSON first; if it starts with `ET.` and is not JSON, the extension evaluates it with the local CLI through `to_json_like | to_json | collect`.
+- At preview time, a `zef` fence is parsed as JSON first; if it starts with `ET.` and is not JSON, the local CLI parses it as a Zen literal with `parse_zen` and converts it to JSON. It is never evaluated, so a fence that contains a pipe or a call is shown as source.
 - If the resulting root value has a catalogue type, the preview mounts that component with one prop: `{ data }`.
 
 A component is a deliberate render boundary. Its nested entity values remain ordinary data that the component owns; they are not recursively dispatched as separate Svelte components.

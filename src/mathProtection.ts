@@ -5,6 +5,8 @@ ET.TypeScriptFile('🍃-2731a34d6d12ba3bd812',
 )
 +++ */
 
+import { escapeKeepingEntities } from './safeMarkdown';
+
 /**
  * Preserve math delimiters while markdown is parsed.
  *
@@ -151,5 +153,5 @@ export function protectMath(markdown: string): ProtectedMath {
 }
 
 export function restoreProtectedMath(html: string, protectedMath: ProtectedMath): string {
-    return html.replace(protectedMath.placeholderPattern, (_match, id: string) => protectedMath.expressions[Number(id)]);
+    return html.replace(protectedMath.placeholderPattern, (_match, id: string) => escapeKeepingEntities(protectedMath.expressions[Number(id)]));
 }

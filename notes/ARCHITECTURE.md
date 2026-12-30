@@ -71,6 +71,8 @@ A webview that renders `.zef.md` files with:
 
 The webview uses:
 - `marked` for markdown parsing
+- `safeMarkdown.ts` (pure) to rebuild raw HTML, links and image addresses from an allow-list, so that document text cannot become active HTML
+- `inertNodes()` in the page script as a backstop: the document arrives as JSON, is parsed without running, and anything that could run is removed. New code that inserts document HTML must use it
 - Custom inline syntax highlighter (not highlight.js) supporting keywords, strings, numbers, comments, functions, types
 
 ### 3. Entity-directed Svelte components and Zef Slides

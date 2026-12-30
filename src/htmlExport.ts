@@ -764,7 +764,7 @@ export function generateStandaloneHtml(input: HtmlExportInput): string {
         ? `<script>${mermaidJs}</script>
 <script>
 if (typeof mermaid !== 'undefined') {
-    mermaid.initialize({ theme: 'dark', startOnLoad: false, securityLevel: 'loose' });
+    mermaid.initialize({ theme: 'dark', startOnLoad: false, securityLevel: 'strict' });
     mermaid.run({ nodes: document.querySelectorAll('.mermaid') });
 }
 </script>`
@@ -802,6 +802,10 @@ function copyEntityDescriptor(button) {
         window.setTimeout(function() { button.classList.remove('copied'); }, 900);
     });
 }
+document.addEventListener('click', function(event) {
+    var button = event.target.closest('[data-action="copy-entity"]');
+    if (button) copyEntityDescriptor(button);
+});
 function formatLocalTime(timestamp) {
     var date = new Date(timestamp);
     if (!Number.isFinite(date.getTime()) || !Intl || !Intl.DateTimeFormat) return null;

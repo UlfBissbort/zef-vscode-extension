@@ -119,6 +119,8 @@ This is critical when multiple `.zef.md` files are open simultaneously.
 { type: 'scrollToLine', line: number }
 ```
 
+The page accepts these only when `event.origin === window.origin`. Sandboxed frames in the document may send nothing but `zefEntityResize` and `zefEntityToggleFullWidth`.
+
 ## Output Storage in Markdown
 
 Results are embedded directly after code blocks using fenced blocks:

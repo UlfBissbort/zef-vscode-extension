@@ -43,9 +43,11 @@ export async function resolveZefCli(env: NodeJS.ProcessEnv = process.env, homeDi
     return null;
 }
 
-function runZef(executable: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ stdout: string; stderr: string; exitCode: number | null; timedOut: boolean }> {
+export function runZef(executable: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, input = ''): Promise<{ stdout: string; stderr: string; exitCode: number | null; timedOut: boolean }> {
     return new Promise((resolve, reject) => {
-        const child = spawn(executable, args, { env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(executable, args, { env, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+        child.stdin.on('error', () => { /* it exited without reading */ });
+        child.stdin.end(input);
         let stdout = '';
         let stderr = '';
         let timedOut = false;

@@ -25,7 +25,11 @@ export function zefTypeToMime(type: string): string { return IMAGE_MIMES[type] |
 export function mimeToZefType(mime: string): string {
     return Object.keys(IMAGE_MIMES).find(type => IMAGE_MIMES[type] === mime) || 'PngImage';
 }
-export function buildDataUri(mime: string, base64Data: string): string { return `data:${mime};base64,${base64Data}`; }
+/** Null if this is not an image; the address is written into HTML. */
+export function buildDataUri(mime: string, base64Data: string): string | null {
+    const valid = Object.values(IMAGE_MIMES).includes(mime) && /^[A-Za-z0-9+/=\s]*$/.test(base64Data);
+    return valid ? `data:${mime};base64,${base64Data}` : null;
+}
 export function generateUid(): string { return '🍃-' + crypto.randomBytes(10).toString('hex'); }
 
 // These are bridge requests, not handwritten ZefNet envelopes. The runtime
@@ -59,7 +63,7 @@ export function parseSaveResponse(msg: any): { status: 'saved'; hash: string } |
 export function buildPlaceholderDataUri(type: string, hash: string, reason: string): string {
     const shortHash = hash.length > 16 ? hash.slice(0, 12) + '…' + hash.slice(-8) : hash;
     const label = `${reason}: ${type}/${shortHash}`;
-    return `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='360' height='50'><rect fill='%231e1e1e' width='100%25' height='100%25' rx='8'/><text x='50%25' y='50%25' fill='%23888' font-size='11' font-family='monospace' text-anchor='middle' dy='0.35em'>⚠️ ${label}</text></svg>`;
+    return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="360" height="50"><rect fill="#1e1e1e" width="100%" height="100%" rx="8"/><text x="50%" y="50%" fill="#888" font-size="11" font-family="monospace" text-anchor="middle" dy="0.35em">⚠️ ${label}</text></svg>`);
 }
 export function extractFigureRefs(sideEffectsText: string): Array<{ type: string; hash: string }> {
     const refs: Array<{ type: string; hash: string }> = [];
@@ -158,6 +162,7 @@ export class TokoloshService {
             if (parsed.status !== 'found') { throw new Error(parsed.message); }
             if (parsed.type !== type) { throw new Error(`Store returned ${parsed.type}, expected ${type}`); }
             const uri = buildDataUri(zefTypeToMime(parsed.type), parsed.data);
+            if (!uri) { throw new Error('Store returned invalid image data'); }
             this.cache.set(key, uri);
             return uri;
         } catch (error) { this.failed(error); return null; }

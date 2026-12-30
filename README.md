@@ -111,6 +111,10 @@ Zef Slides renders one `ET.ZefSlides(...)` deck per document in the bundled slid
 
 Use **Zef: Open Slides** to open the deck in its own panel. Slides use the same safe data-and-trusted-renderer model as entity-directed components, but have a dedicated runtime for navigation and progressive stages.
 
+### What runs when you open a document
+
+Opening or refreshing a preview does not run the code of the document. Code blocks run only when you click Run or Compile, and `zef` blocks are parsed as data. HTML blocks, stored Svelte output and slides are shown in sandboxed frames. Raw HTML in Markdown is rebuilt from a list of allowed tags and attributes; scripts, event handlers and `<style>` blocks are removed, and unknown tags are shown as text. The extension stays off in Restricted Mode, because it runs code and programs named in workspace settings.
+
 ## Usage
 
 1. Create a file with `.zef.md` extension

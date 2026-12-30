@@ -5,9 +5,9 @@ ET.TypeScriptFile('🍃-e191320a149ba6cf7b84',
 )
 +++ */
 
-import { spawn } from 'child_process';
+import { resolveZefCli, runZef } from './slidesConverter';
 
-const evaluationCache = new Map<string, Promise<Record<string, unknown> | null>>();
+const cache = new Map<string, Promise<Record<string, unknown> | null>>();
 
 /** Convert JSON-style literals to their Python/Zef spelling without touching quoted text. */
 function normaliseJsonLiteralsForZen(source: string): string {
@@ -46,42 +46,33 @@ function normaliseJsonLiteralsForZen(source: string): string {
     return result;
 }
 
-/**
- * Convert a constructor-only Zen entity or Graph expression into the
- * JSON-shaped value consumed by the component dispatcher. Other Zef source is never run.
- */
-export function evaluateZenEntityToJson(source: string): Promise<Record<string, unknown> | null> {
-    const expression = source.trim();
-    if (!expression.startsWith('ET.') && !/^Graph\s*\(/.test(expression)) return Promise.resolve(null);
+/** A fixed program that parses the source as a Zen literal. The source is only data in it, and is never evaluated. */
+export function zenParseProgram(source: string): string {
+    // parse_zen does not know Graph, so the program itself builds the graph from the parsed content.
+    const content = /^Graph\s*\(([\s\S]*)\)$/.exec(source.trim())?.[1];
+    const data = Buffer.from(normaliseJsonLiteralsForZen(content ?? source), 'utf8').toString('base64');
+    const parsed = `parse_zen(__import__('base64').b64decode('${data}').decode('utf-8'))`;
+    return `${content === undefined ? parsed : `Graph(${parsed})`} | to_json_like | to_json | collect`;
+}
 
-    const cached = evaluationCache.get(expression);
-    if (cached) return cached;
+async function parse(source: string): Promise<Record<string, unknown> | null> {
+    try {
+        const executable = await resolveZefCli();
+        if (!executable) return null;
+        const { stdout, exitCode } = await runZef(executable, ['eval', '--quiet', '-'], process.env, 10_000, zenParseProgram(source));
+        const value = exitCode === 0 ? JSON.parse(stdout) as unknown : null;
+        return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+    } catch {
+        return null;
+    }
+}
 
-    const evaluation = new Promise<Record<string, unknown> | null>(resolve => {
-        const process = spawn('zef', ['eval', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
-        let stdout = '';
+/** The JSON-shaped value of a Zen entity or Graph literal, for the component dispatcher; null for anything else. */
+export function parseZenEntityToJson(source: string): Promise<Record<string, unknown> | null> {
+    const literal = source.trim();
+    if (!literal.startsWith('ET.') && !/^Graph\s*\(/.test(literal)) return Promise.resolve(null);
 
-        process.stdout.on('data', chunk => { stdout += chunk.toString(); });
-        process.on('error', () => resolve(null));
-        process.on('close', code => {
-            if (code !== 0) return resolve(null);
-            try {
-                const value = JSON.parse(stdout) as unknown;
-                resolve(value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null);
-            } catch {
-                resolve(null);
-            }
-        });
-
-        process.stdin.write(`${normaliseJsonLiteralsForZen(expression)} | to_json_like | to_json | collect\n`);
-        process.stdin.end();
-
-        setTimeout(() => {
-            process.kill();
-            resolve(null);
-        }, 10_000);
-    });
-
-    evaluationCache.set(expression, evaluation);
-    return evaluation;
+    const parsed = cache.get(literal) ?? parse(literal);
+    cache.set(literal, parsed);
+    return parsed;
 }

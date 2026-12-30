@@ -16,15 +16,16 @@ import { stripFrontmatter, getDocumentSettings, updateDocumentSetting, parseDocu
 import { ExcalidrawEditorPanel, generateExcalidrawUid } from './excalidrawEditorPanel';
 import { generateNotebook, parseMarkdownCells, parsePythonCells, parsePythonLegacyCells } from './notebookExport';
 import { detectFeatures, inlineKatexFonts, generateStandaloneHtml, embedRenderedBlocks, embedRenderedMermaid, SvelteBlockExport, HtmlExportInput } from './htmlExport';
-import { TokoloshService, buildPlaceholderDataUri, debugLog, extractFigureRefs } from './tokoloshService';
+import { TokoloshService, buildDataUri, buildPlaceholderDataUri, debugLog, extractFigureRefs } from './tokoloshService';
 import { imageDimensionAttributes as zefImageDimensionAttributes, zefImageEmbedExtension } from './zefImageEmbed';
 import { decodeObsidianImageData, obsidianImageEmbedExtension, renderMissingObsidianImageEmbed, resolveObsidianImagePath } from './obsidianImageEmbed';
 import { convertZenSlides } from './slidesConverter';
 import { openSlidesPanel } from './slidesPanel';
 import { compileSvelteComponent } from './svelteExecutor';
 import { loadZefSvelteComponent, resolveZefSvelteComponent } from './componentCatalog';
-import { evaluateZenEntityToJson } from './zenEntityRenderer';
+import { parseZenEntityToJson } from './zenEntityRenderer';
 import { protectMath, restoreProtectedMath } from './mathProtection';
+import { escapeKeepingEntities, safeLink, safeRawHtml, safeUrl } from './safeMarkdown';
 
 marked.use({ extensions: [zefImageEmbedExtension, obsidianImageEmbedExtension] });
 
@@ -1100,7 +1101,9 @@ export function scrollPreviewToLine(line: number) {
 }
 
 export function sendCellResult(blockId: number, result: CellResult, documentUri: vscode.Uri) {
-    getPanelForUri(documentUri)?.webview.postMessage({ type: 'cellResult', blockId, result });
+    // The page writes figures into HTML. An invalid one becomes an empty image, so that the others keep their index.
+    const figures = result.figures?.map(f => buildDataUri(f.mime, f.data) ? f : { mime: 'image/png', data: '' });
+    getPanelForUri(documentUri)?.webview.postMessage({ type: 'cellResult', blockId, result: { ...result, figures } });
 }
 
 export interface SvelteErrorDetails {
@@ -1169,6 +1172,13 @@ export function sendSvelteResult(blockId: number, result: SvelteResult, document
 // Svelte full panels
 const svelteFullPanels: Map<string, vscode.WebviewPanel> = new Map();
 
+/** The component runs in a frame of its own, without access to the webview. */
+function svelteFullPage(html: string): string {
+    return `<!DOCTYPE html>
+<style>html, body, iframe { display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; }</style>
+<iframe sandbox="allow-scripts" srcdoc="${html.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`;
+}
+
 function openSvelteFullPanel(documentUri: vscode.Uri | undefined, blockId: number) {
     const key = svelteBlockKey(documentUri, blockId);
 
@@ -1195,7 +1205,7 @@ function openSvelteFullPanel(documentUri: vscode.Uri | undefined, blockId: numbe
         }
     );
 
-    panel.webview.html = cachedHtml;
+    panel.webview.html = svelteFullPage(cachedHtml);
     svelteFullPanels.set(key, panel);
 
     panel.onDidDispose(() => {
@@ -1207,7 +1217,7 @@ function updateSvelteFullPanel(documentUri: vscode.Uri | undefined, blockId: num
     const key = svelteBlockKey(documentUri, blockId);
     const panel = svelteFullPanels.get(key);
     if (panel) {
-        panel.webview.html = html;
+        panel.webview.html = svelteFullPage(html);
     }
 }
 
@@ -1333,7 +1343,7 @@ function preserveBlankLines(markdown: string): string {
     return result.join('\n');
 }
 
-function renderMarkdown(markdown: string): string {
+export function renderMarkdown(markdown: string): string {
     const escapeHtml = (value: string) => value
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -1358,8 +1368,8 @@ function renderMarkdown(markdown: string): string {
                     return `<div class="zef-entity-render" data-zef-entity-type="${escapeHtml(entityType)}" data-zef-entity-data="${encodedData}"></div>\n`;
                 }
             } catch {
-                // Defer constructor-only Zen expressions to the Zef CLI at the
-                // asynchronous preview boundary. Other Zef code stays source.
+                // The Zef CLI parses Zen literals at the asynchronous preview
+                // boundary. Other Zef code stays source.
                 if (code.trim().startsWith('ET.') || /^Graph\s*\(/.test(code.trim())) {
                     const encodedSource = Buffer.from(code, 'utf8').toString('base64');
                     return `<div class="zef-zen-entity" data-zef-zen-source="${encodedSource}"></div>\n`;
@@ -1369,6 +1379,19 @@ function renderMarkdown(markdown: string): string {
         const widthAttr = widthValue ? ` data-zef-width="${escapeHtml(widthValue)}"` : '';
         const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : '';
         return `<pre${widthAttr}><code${langClass}>${escapeHtml(code)}</code></pre>\n`;
+    };
+
+    // Marked passes raw HTML, addresses and, after some raw tags, plain text through unchanged.
+    const base = new marked.Renderer();
+    renderer.html = html => safeRawHtml(html);
+    renderer.text = escapeKeepingEntities;
+    renderer.link = (href, title, text) => {
+        const url = safeLink(href);
+        return url === null ? text : base.link(url, title, text);
+    };
+    renderer.image = (href, title, text) => {
+        const url = safeUrl(href, 'image');
+        return url === null ? text : base.image(url, title, text);
     };
 
     marked.setOptions({
@@ -1387,7 +1410,7 @@ function renderMarkdown(markdown: string): string {
 
     let html = marked.parse(processedMarkdown) as string;
 
-    // Reinsert original math expressions verbatim for KaTeX auto-render.
+    // Reinsert original math expressions for KaTeX auto-render.
     html = restoreProtectedMath(html, protectedMath);
     
     // Remove disabled attribute from checkboxes to make them interactive
@@ -1450,21 +1473,21 @@ function renderMarkdown(markdown: string): string {
     );
 
     // Transform Obsidian-style wiki links: [[Page Name]] or [[Page Name|Display Text]]
-    // Split by <pre> blocks to avoid transforming links inside code blocks
-    const preParts = html.split(/(<pre[\s\S]*?<\/pre>)/gi);
-    html = preParts.map((part, i) => {
-        // Odd indices are <pre> blocks — leave them alone
+    // Only in text and simple inline markup: code blocks and the attributes of tags stay as they are.
+    const parts = html.split(/(<pre[\s\S]*?<\/pre>|<(?!\/?(?:code|strong|em|del)>)[^>]*>)/gi);
+    html = parts.map((part, i) => {
+        // Odd indices are <pre> blocks and other tags — leave them alone
         if (i % 2 === 1) { return part; }
         return part.replace(/(?<!!)\[\[([^\]]+)\]\]/g, (_match, target: string) => {
             const pipeIndex = target.indexOf('|');
-            const pageName = (pipeIndex >= 0 ? target.substring(0, pipeIndex) : target).trim();
+            const pageName = (pipeIndex >= 0 ? target.substring(0, pipeIndex) : target).replace(/<[^>]*>/g, '').trim();
             const displayName = (pipeIndex >= 0 ? target.substring(pipeIndex + 1) : target).trim();
-            return `<a class="wiki-link" data-target="${escapeHtml(pageName)}">${escapeHtml(displayName)}</a>`;
+            return `<a class="wiki-link" data-target="${pageName}">${displayName}</a>`;   // already escaped
         });
     }).join('');
 
     // Wrap tables in a scrollable, centering container
-    html = html.replace(/<table>/g, '<div class="table-wrapper"><table>');
+    html = html.replace(/<table[ >]/g, '<div class="table-wrapper">$&');
     html = html.replace(/<\/table>/g, '</table></div>');
 
     return html;
@@ -1499,7 +1522,7 @@ function renderSvelteEmbed(hash: string, source: string | null): string {
                 <button class="code-block-run zef-svelte-embed-compile"${canCompile}>▶ Compile</button>
                 <div class="code-block-lang">Svelte <span class="zef-svelte-embed-compile-time"></span></div>
                 ${heightButton}
-                <button class="code-copy-btn" title="Copy Svelte source" aria-label="Copy Svelte source" onclick="copyCodeBlock(this)"><svg viewBox="0 0 24 24"><rect x="8" y="6" width="12" height="15" rx="1.5" ry="1.5"></rect><path d="M4 18V5a1.5 1.5 0 0 1 1.5-1.5h9"></path></svg></button>
+                <button class="code-copy-btn" title="Copy Svelte source" aria-label="Copy Svelte source" data-action="copy-code"><svg viewBox="0 0 24 24"><rect x="8" y="6" width="12" height="15" rx="1.5" ry="1.5"></rect><path d="M4 18V5a1.5 1.5 0 0 1 1.5-1.5h9"></path></svg></button>
             </div>
         </div>
         <div class="code-block-content svelte-rendered zef-svelte-embed-rendered">
@@ -1559,7 +1582,7 @@ async function renderEntityComponent(entity: Record<string, unknown>): Promise<s
     return `<div class="zef-entity-render" data-zef-entity-type="${escapeHtmlForError(entityType)}" data-zef-entity-html="${encodedHtml}"></div>`;
 }
 
-/** Resolve JSON entity fences and constructor-only Zen entity fences through the component catalogue. */
+/** Resolve JSON entity fences and Zen literal fences through the component catalogue. */
 async function resolveZefEntityRenders(html: string): Promise<string> {
     const jsonTagRegex = /<div class="zef-entity-render" data-zef-entity-type="(ET\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*)" data-zef-entity-data="([A-Za-z0-9+/=]+)"><\/div>/g;
     const jsonTags = [...html.matchAll(jsonTagRegex)];
@@ -1584,7 +1607,7 @@ async function resolveZefEntityRenders(html: string): Promise<string> {
         const [tag, encodedSource] = match;
         const source = Buffer.from(encodedSource, 'base64').toString('utf8');
         try {
-            const entity = await evaluateZenEntityToJson(source);
+            const entity = await parseZenEntityToJson(source);
             if (entity && typeof entity.__type === 'string' && resolveZefSvelteComponent(entity.__type)) {
                 return [tag, await renderEntityComponent(entity)] as const;
             }
@@ -1647,14 +1670,14 @@ function isExistingFile(filePath: string): boolean {
 }
 
 function convertImagePaths(html: string, docDir: string, webview: vscode.Webview): string {
-    // Match img tags with src attribute
-    const imgRegex = /<img\s+([^>]*?)src=["']([^"']+)["']([^>]*?)>/gi;
+    // Match img tags with src attribute, but not "src=" inside the text of another attribute.
+    const imgRegex = /<img\s+((?:[\w-]+(?:="[^"]*")?\s+)*?)src="([^"]+)"([^>]*)>/g;
     
     // Copy button SVG icon - two overlapping document pages, taller aspect ratio
     const copyButtonSvg = `<svg viewBox="0 0 24 24"><rect x="8" y="6" width="12" height="15" rx="1.5" ry="1.5"></rect><path d="M4 18V5a1.5 1.5 0 0 1 1.5-1.5h9"></path></svg>`;
     
     return html.replace(imgRegex, (match, before, src, after) => {
-        const isObsidianImage = /\bdata-obsidian-image-embed(?:\s|$)/i.test(match);
+        const isObsidianImage = before.startsWith('data-obsidian-image-embed');
         const obsidianSource = isObsidianImage
             ? decodeObsidianImageData(htmlDataAttribute(match, 'data-obsidian-source'))
             : null;
@@ -1673,7 +1696,7 @@ function convertImagePaths(html: string, docDir: string, webview: vscode.Webview
             const dimensions = imageDimensionAttributes(htmlDataAttribute(match, 'data-obsidian-dimensions'));
             return `<span class="image-container">
                 <img ${before}src="${imgSrc}"${after}${dimensions}>
-                <button class="image-copy-btn" onclick="copyImage(this, '${imgSrc}')" title="Copy image to clipboard">
+                <button class="image-copy-btn" data-action="copy-image" title="Copy image to clipboard">
                     ${copyButtonSvg}
                 </button>
             </span>`;
@@ -1685,14 +1708,15 @@ function convertImagePaths(html: string, docDir: string, webview: vscode.Webview
         if (!src.startsWith('http://') && !src.startsWith('https://') && 
             !src.startsWith('data:') && !src.startsWith('vscode-')) {
             // Convert relative paths to webview URIs.
-            const absolutePath = path.isAbsolute(src) ? src : path.join(docDir, src);
+            const file = src.replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+            const absolutePath = path.isAbsolute(file) ? file : path.join(docDir, file);
             imgSrc = webview.asWebviewUri(vscode.Uri.file(absolutePath)).toString();
         }
         
         // Wrap image in container with copy button
         return `<span class="image-container">
             <img ${before}src="${imgSrc}"${after}>
-            <button class="image-copy-btn" onclick="copyImage(this, '${imgSrc}')" title="Copy image to clipboard">
+            <button class="image-copy-btn" data-action="copy-image" title="Copy image to clipboard">
                 ${copyButtonSvg}
             </button>
         </span>`;
@@ -1705,8 +1729,9 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
     const maxWidth = Math.round(680 * widthPercent / 100);
     
     // Serialize existing outputs, side effects, and rendered HTML as JSON for the webview
-    // Escape </script> to prevent premature script tag termination in HTML
-    const escapeForScript = (json: string) => json.replace(/<\/script>/gi, '<\\/script>');
+    // Without any "<", the data cannot end the script element or open a comment in it
+    const escapeForScript = (json: string) => json.replace(/</g, '\\u003c');
+    const documentHtmlJson = escapeForScript(JSON.stringify(renderedHtml));
     const outputsJson = escapeForScript(JSON.stringify(existingOutputs));
     const sideEffectsJson = escapeForScript(JSON.stringify(existingSideEffects));
     const renderedHtmlJson = escapeForScript(JSON.stringify(existingRenderedHtml));
@@ -4145,8 +4170,23 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
         </div>
     </div>
     
-    ${renderedHtml}
     <script>
+        // The renderer escapes the document. In case something gets through, parse it where nothing runs or loads,
+        // remove what could run, and only then put it in the page.
+        function inertNodes(html) {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            doc.querySelectorAll('script, style, link, meta, base, template, object, embed, set, animate, iframe:not([sandbox])')
+                .forEach(el => el.remove());
+            doc.querySelectorAll('*').forEach(el => Array.from(el.attributes).forEach(attribute => {
+                const value = attribute.value.replace(/[\\u0000-\\u0020]/g, '');
+                if (/^on|^srcdoc$/i.test(attribute.name) || /^(javascript|vbscript):/i.test(value)) el.removeAttribute(attribute.name);
+            }));
+            const content = doc.createRange();
+            content.selectNodeContents(doc.body);
+            return content.extractContents();
+        }
+        document.currentScript.before(inertNodes(${documentHtmlJson}));
+
         // Acquire VS Code API for messaging
         const vscode = acquireVsCodeApi();
 
@@ -4708,6 +4748,15 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
             }
         });
         
+        // Buttons in the document part of the page name their action, since inline handlers are not allowed there.
+        document.addEventListener('click', function(event) {
+            var button = event.target.closest('[data-action]');
+            if (!button) return;
+            if (button.dataset.action === 'copy-image') copyImage(button, button.parentElement.querySelector('img').src);
+            if (button.dataset.action === 'copy-code') copyCodeBlock(button);
+            if (button.dataset.action === 'copy-entity') copyEntityDescriptor(button);
+        });
+
         // Copy image to clipboard function
         async function copyImage(button, src) {
             try {
@@ -4981,38 +5030,58 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
             }
         }
 
+        function escapeAttribute(value) {
+            return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        // The drawing comes from the document, and its values are written into SVG.
+        function plainExcalidrawElement(el) {
+            function number(value) { return Number.isFinite(Number(value)) ? Number(value) : 0; }
+            return {
+                type: el.type,
+                x: number(el.x), y: number(el.y), width: number(el.width), height: number(el.height),
+                points: Array.isArray(el.points) ? el.points.map(function(pt) { return [number(pt[0]), number(pt[1])]; }) : [],
+                strokeColor: escapeAttribute(el.strokeColor || '#ffffff'),
+                backgroundColor: escapeAttribute(el.backgroundColor || 'transparent'),
+                strokeWidth: number(el.strokeWidth),
+                opacity: el.opacity != null ? number(el.opacity) : 100,
+                fontSize: number(el.fontSize),
+                roundness: el.roundness,
+                text: escapeAttribute(el.text || '')
+            };
+        }
+
         function renderExcalidrawSvg(elements, bgColor) {
             // Calculate bounds of all elements
             var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            var visibleElements = elements.filter(function(el) { return !el.isDeleted; });
+            var visibleElements = elements.filter(function(el) { return !el.isDeleted; }).map(plainExcalidrawElement);
+            bgColor = escapeAttribute(bgColor || '#121212');
             
             if (visibleElements.length === 0) {
                 // Empty scene placeholder
                 return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="100%" height="auto">' +
-                    '<rect width="400" height="200" fill="' + (bgColor || '#121212') + '"/>' +
+                    '<rect width="400" height="200" fill="' + bgColor + '"/>' +
                     '<text x="200" y="90" text-anchor="middle" fill="#6c6c8a" font-family="system-ui, sans-serif" font-size="16">Empty Excalidraw Canvas</text>' +
                     '<text x="200" y="115" text-anchor="middle" fill="#4a4a5a" font-family="system-ui, sans-serif" font-size="12">Add elements to your drawing</text>' +
                     '</svg>';
             }
 
             visibleElements.forEach(function(el) {
-                var x = el.x || 0;
-                var y = el.y || 0;
-                var w = el.width || 0;
-                var h = el.height || 0;
+                var x = el.x;
+                var y = el.y;
+                var w = el.width;
+                var h = el.height;
                 minX = Math.min(minX, x);
                 minY = Math.min(minY, y);
                 maxX = Math.max(maxX, x + w);
                 maxY = Math.max(maxY, y + h);
                 // Handle points for line/arrow/freedraw
-                if (el.points && el.points.length) {
-                    el.points.forEach(function(pt) {
-                        minX = Math.min(minX, x + pt[0]);
-                        minY = Math.min(minY, y + pt[1]);
-                        maxX = Math.max(maxX, x + pt[0]);
-                        maxY = Math.max(maxY, y + pt[1]);
-                    });
-                }
+                el.points.forEach(function(pt) {
+                    minX = Math.min(minX, x + pt[0]);
+                    minY = Math.min(minY, y + pt[1]);
+                    maxX = Math.max(maxX, x + pt[0]);
+                    maxY = Math.max(maxY, y + pt[1]);
+                });
             });
 
             var padding = 20;
@@ -5023,17 +5092,17 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
 
             var svgParts = [];
             svgParts.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + ' ' + height + '" width="100%" height="auto">');
-            svgParts.push('<rect width="' + width + '" height="' + height + '" fill="' + (bgColor || '#121212') + '"/>');
+            svgParts.push('<rect width="' + width + '" height="' + height + '" fill="' + bgColor + '"/>');
 
             visibleElements.forEach(function(el) {
-                var x = (el.x || 0) + offsetX;
-                var y = (el.y || 0) + offsetY;
-                var w = el.width || 0;
-                var h = el.height || 0;
-                var stroke = el.strokeColor || '#ffffff';
-                var fill = el.backgroundColor || 'transparent';
+                var x = el.x + offsetX;
+                var y = el.y + offsetY;
+                var w = el.width;
+                var h = el.height;
+                var stroke = el.strokeColor;
+                var fill = el.backgroundColor;
                 var sw = el.strokeWidth || 1;
-                var opacity = (el.opacity != null ? el.opacity / 100 : 1);
+                var opacity = el.opacity / 100;
 
                 if (el.type === 'rectangle') {
                     var rx = el.roundness ? Math.min(w, h) * 0.1 : 0;
@@ -5051,7 +5120,7 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
                     ].join(' ');
                     svgParts.push('<polygon points="' + pts + '" stroke="' + stroke + '" stroke-width="' + sw + '" fill="' + fill + '" opacity="' + opacity + '"/>');
                 } else if (el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw') {
-                    if (el.points && el.points.length > 1) {
+                    if (el.points.length > 1) {
                         var pathD = 'M ' + (x + el.points[0][0]) + ' ' + (y + el.points[0][1]);
                         for (var i = 1; i < el.points.length; i++) {
                             pathD += ' L ' + (x + el.points[i][0]) + ' ' + (y + el.points[i][1]);
@@ -5061,8 +5130,7 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
                     }
                 } else if (el.type === 'text') {
                     var fontSize = el.fontSize || 16;
-                    var textContent = (el.text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                    svgParts.push('<text x="' + x + '" y="' + (y + fontSize) + '" fill="' + stroke + '" font-size="' + fontSize + '" font-family="system-ui, sans-serif" opacity="' + opacity + '">' + textContent + '</text>');
+                    svgParts.push('<text x="' + x + '" y="' + (y + fontSize) + '" fill="' + stroke + '" font-size="' + fontSize + '" font-family="system-ui, sans-serif" opacity="' + opacity + '">' + el.text + '</text>');
                 }
             });
 
@@ -5098,10 +5166,10 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
 
                 var bgColor = (data.appState && data.appState.viewBackgroundColor) || '#121212';
                 var svgHtml = renderExcalidrawSvg(data.elements || [], bgColor);
-                target.innerHTML = svgHtml;
+                target.replaceChildren(inertNodes(svgHtml));
             } catch (err) {
                 console.error('Failed to render Excalidraw:', err);
-                target.innerHTML = '<div style="color: var(--text-dim); font-style: italic; padding: 20px;">Failed to render Excalidraw: ' + err.message + '</div>';
+                target.innerHTML = '<div style="color: var(--text-dim); font-style: italic; padding: 20px;">Failed to render Excalidraw: ' + escapeAttribute(err.message) + '</div>';
             }
         }
 
@@ -7166,6 +7234,8 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
                     var entityFrame = entityFrames.find(function(frame) { return frame.contentWindow === event.source; });
                     var entityContainer = entityFrame && entityFrame.closest('.zef-entity-render');
                     if (entityContainer) entityContainer.classList.toggle('full-width');
+                } else if (event.origin !== window.origin) {
+                    return;     // the frames in the page may only send the two messages above
                 } else if (message.type === 'slidesRendered') {
                     var slidesContainer = document.querySelector('[data-zef-slides-request="' + message.requestId + '"]');
                     if (!slidesContainer) return;
@@ -7175,7 +7245,7 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
                         rendered.style.cssText = 'padding: 1rem; color: #fb7185;';
                     } else {
                         var frame = document.createElement('iframe');
-                        frame.title = 'Rendered Zef Slides'; frame.className = 'zef-slides-frame'; frame.allowFullscreen = true; frame.srcdoc = message.runtimeHtml;
+                        frame.title = 'Rendered Zef Slides'; frame.className = 'zef-slides-frame'; frame.allowFullscreen = true; frame.sandbox = 'allow-scripts'; frame.allow = 'clipboard-write'; frame.srcdoc = message.runtimeHtml;
                         frame.onload = function() { frame.contentWindow.postMessage({ type: 'setDeck', deck: message.deck }, '*'); };
                         rendered.textContent = ''; rendered.appendChild(frame);
                     }
@@ -7196,11 +7266,11 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
                         
                         if (result.status === 'error') {
                             html = '<span style="color: #e06c75;">' + 
-                                   (result.error ? result.error.type + ': ' + result.error.message : 'Error') +
+                                   (result.error ? escapeHtml(result.error.type + ': ' + result.error.message) : 'Error') +
                                    '</span>';
                             if (result.error && result.error.traceback) {
                                 html += '<pre style="color: #e06c75; margin-top: 8px; font-size: 0.75rem; opacity: 0.8;">' + 
-                                        result.error.traceback + '</pre>';
+                                        escapeHtml(result.error.traceback) + '</pre>';
                             }
                         } else {
                             // Show return value (the evaluated expression) - this is the primary result
@@ -7521,7 +7591,7 @@ function getWebviewContent(renderedHtml: string, existingOutputs: { [blockId: nu
             mermaid.initialize({
                 theme: 'dark',
                 startOnLoad: false,
-                securityLevel: 'loose',
+                securityLevel: 'strict',
                 suppressErrorRendering: true
             });
             // Render all mermaid diagrams (already created by the tab handling code)

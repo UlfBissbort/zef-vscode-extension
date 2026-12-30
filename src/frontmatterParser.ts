@@ -409,7 +409,7 @@ export function renderDocumentFrontmatter(frontmatter: DocumentFrontmatter | nul
     };
 
     const identityHtml = identityMatch
-        ? `<div class="document-identity"><span class="document-identity-type"><span class="document-identity-text">${escapeHtml(identityValue as string)}</span><button type="button" class="document-identity-copy" data-identity="${escapeHtml(identityValue as string)}" onclick="copyEntityDescriptor(this)" title="Copy entity descriptor" aria-label="Copy entity descriptor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="6" width="12" height="15" rx="1.5"></rect><path d="M4 18V5a2 2 0 0 1 2-2h9"></path></svg></button></span></div>`
+        ? `<div class="document-identity"><span class="document-identity-type"><span class="document-identity-text">${escapeHtml(identityValue as string)}</span><button type="button" class="document-identity-copy" data-identity="${escapeHtml(identityValue as string)}" data-action="copy-entity" title="Copy entity descriptor" aria-label="Copy entity descriptor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="6" width="12" height="15" rx="1.5"></rect><path d="M4 18V5a2 2 0 0 1 2-2h9"></path></svg></button></span></div>`
         : '';
     const propertyEntries = identityMatch ? entries.filter(([name]) => name !== 'this') : entries;
     const propertiesHtml = propertyEntries.length > 0

@@ -23,6 +23,12 @@
     "onView:zef.settingsView"
   ],
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Zef runs code blocks and programs named in workspace settings, so it needs a trusted workspace."
+    }
+  },
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -247,6 +253,7 @@
     "watch": "npm run generate:svelte-catalog && tsc -watch -p ./",
     "lint": "eslint src --ext ts",
     "test:kernel": "npx tsx --test test/kernelSession.test.ts test/kernel.test.ts test/relocateBlock.test.ts",
+    "test:preview": "npm run compile && npx tsx --test --test-force-exit test/zenParse.test.ts test/preview.test.js",
     "test:math": "npm run compile && node --test test/mathProtection.test.js",
     "test:obsidian-images": "npx tsx --test test/obsidianImageEmbed.test.ts",
     "test:zefnet-wire": "npx tsx --test test/zefnetWire.test.ts",
