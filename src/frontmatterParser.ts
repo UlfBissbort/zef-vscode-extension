@@ -142,7 +142,8 @@ class ZenHeaderParser {
         this.skipIgnored();
         const character = this.source[this.offset];
         if (character === "'" || character === '"') return this.parseString();
-        if (character === '[' || character === '(') return this.parseSequence(character, character === '[' ? ']' : ')');
+        if (character === '[') return this.parseSequence('[', ']');
+        if (character === '(') return this.parseParentheses();
         if (character === '{') return this.parseSetOrDictionary();
         if (character === '-' || /\d/.test(character || '')) return this.parseNumber();
 
@@ -174,6 +175,22 @@ class ZenHeaderParser {
         this.skipIgnored();
         const match = this.source.slice(this.offset).match(/^[A-Za-z_]\w*\s*=/);
         if (match) this.offset += match[0].length;
+    }
+
+    /** `(a)` is just `a`, while `()`, `(a,)` and `(a, b)` are sequences, as in Python. */
+    private parseParentheses(): unknown {
+        this.expect('(');
+        const values: unknown[] = [];
+        let comma = false;
+        while (!this.consume(')')) {
+            values.push(this.parseValue());
+            comma = this.consume(',');
+            if (!comma) {
+                this.expect(')');
+                break;
+            }
+        }
+        return values.length === 1 && !comma ? values[0] : values;
     }
 
     private parseSequence(open: string, close: string): unknown[] {
@@ -237,12 +254,27 @@ class ZenHeaderParser {
         return value;
     }
 
+    /** Neighbouring strings are one text, as in Python: `'a ' 'b'` is `'a b'`. */
     private parseString(): string {
-        const quote = this.source[this.offset++];
+        let result = '';
+        do {
+            result += this.parseStringPiece();
+            this.skipIgnored();
+        } while (this.source[this.offset] === "'" || this.source[this.offset] === '"');
+        return result;
+    }
+
+    private parseStringPiece(): string {
+        const mark = this.source[this.offset];
+        const quote = this.source.startsWith(mark.repeat(3), this.offset) ? mark.repeat(3) : mark;
+        this.offset += quote.length;
         let result = '';
         while (this.offset < this.source.length) {
+            if (this.source.startsWith(quote, this.offset)) {
+                this.offset += quote.length;
+                return result;
+            }
             const character = this.source[this.offset++];
-            if (character === quote) return result;
             if (character !== '\\') {
                 result += character;
                 continue;

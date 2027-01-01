@@ -229,8 +229,34 @@ ET.MarkdownDocument('🍃-2f21215eaade66d0d0f0',
     }
 });
 
+test('parseDocumentFrontmatter: joins neighbouring Zen strings, reads triple quotes and grouping parentheses', () => {
+    const header = (fields: string) => parseDocumentFrontmatter(`+++\nET.A('🍃-2f21215eaade66d0d0f0',\n${fields}\n)\n+++\n`);
+    const result = header(`  summary=(
+    'first '
+    "second, "   # a comment
+    'third'
+  ),
+  long='''It's "long"\nover two lines.''',
+  double="""a ''' b""",
+  empty='',
+  tuple=('a', 'b'),
+  one=('a',),
+  tag_=['x' 'y', 'z']`);
+    assertEqual(result?.error, undefined);
+    assertEqual(result?.fields.summary, 'first second, third');
+    assertEqual(result?.fields.long, 'It\'s "long"\nover two lines.');
+    assertEqual(result?.fields.double, "a ''' b");
+    assertEqual(result?.fields.empty, '');
+    assertEqual(result?.fields.tuple, ['a', 'b']);
+    assertEqual(result?.fields.one, ['a']);
+    assertEqual(result?.fields.tag_, ['xy', 'z']);
+    for (const broken of ["title='the reader's guide'", "title='''open", "title='a' b", "title=('a' 'b'"]) {
+        if (!header(broken)?.error) throw new Error(`accepted ${broken}`);
+    }
+});
+
 test('parseDocumentFrontmatter: rejects mixed Zen sets and dictionaries', () => {
-    for (const value of ["{'a': 1, 'b'}", "{'a', 'b': 1}", "{'a' 'b'}", "{'a'"]) {
+    for (const value of ["{'a': 1, 'b'}", "{'a', 'b': 1}", "{'a'"]) {
         const result = parseDocumentFrontmatter(`+++\nET.A('🍃-2f21215eaade66d0d0f0', x=${value})\n+++\n`);
         if (!result?.error) throw new Error(`accepted ${value}`);
     }
